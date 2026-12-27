@@ -1,74 +1,115 @@
 # Campus Bridge
 
-Campus Bridge is a Flask and SQLite learning portal for students, faculty, and campus administrators. It combines course resources, assignments, attendance, coding practice, assessments, code rooms, and campus chat in one responsive interface.
+Campus Bridge is a Flask learning portal for students, faculty, and campus administrators. It brings course resources, assignments and submissions, attendance, timetables, coding practice, coding assessments, shared code rooms, faculty chat, and AI study tools into one responsive workspace.
 
-Faculty can publish timetable sessions for assigned sections; students see only the sessions matching their semester and section. The coding leaderboard uses points earned through coding challenges and assessments.
+- **Students** see the course catalog for their semester, assignments for their department and semester, attendance for their section, published timetable sessions, coding practice with real test-case grading, coding assessments, the leaderboard, chat, and AI tools.
+- **Faculty** create and edit assignments for their department, review submissions with cohort totals, mark attendance for assigned sections, publish timetable sessions, create coding assessments with test cases, and chat with students.
+- **Administrators** create, edit, and delete faculty and student accounts, and check database health and integration status.
+
+## Stack
+
+- Python 3.10+ (developed and tested on Python 3.15 on Windows), Flask 3.1
+- SQLite for local development and tests; Supabase PostgreSQL for production
+- bcrypt password hashing, server-side role checks, CSRF tokens, rate limiting, security headers
+- Server-rendered Jinja templates with a small custom design system (no frontend build step)
+- Optional services: Judge0 (code execution), Groq or Cohere (AI assistant, code review, career match), Gemini (standalone `code_review_bot.py`)
 
 ## Run locally
 
-1. Use Python 3.9 or newer. Create a virtual environment and install dependencies:
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\Activate.ps1   |   macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+# Edit .env and set SECRET_KEY (and optional keys)
+python app.py
+```
 
-   ```powershell
-   py -m venv .venv
-   .venv\Scripts\Activate.ps1
-   pip install -r requirements.txt
-   ```
+Open `http://127.0.0.1:5000/`.
 
-2. Copy `.env.example` to `.env` and set a unique `SECRET_KEY`. Third-party API keys can stay blank to disable those integrations.
-3. Start the server with `py app.py` and open `http://127.0.0.1:5000/`.
+On first start the app creates `campus_bridge.db` (or `DATABASE_PATH`) and seeds the eight sample semester catalogs. The course catalog is sample curriculum content, not an official syllabus.
 
-By default, the app creates `campus_bridge.db` in the project folder (or uses `DATABASE_PATH` if set) and fills the eight semester catalogs with sample courses. A new database has no accounts; an administrator must create them, unless demo seeding is enabled below. The catalog is sample content, not an official university syllabus.
+### Local demo accounts (optional, opt-in)
 
-### Local demo accounts
+To create disposable demo accounts for a new local database, set these in `.env` **before the first start**:
 
-To create sample accounts in a new local database, set `SEED_DEMO_DATA=true` and `DEMO_PASSWORD` in `.env` before starting the app. The password must be at least 12 characters. The app creates one admin, one faculty member, and two students; all four accounts use the value of `DEMO_PASSWORD`:
+```
+SEED_DEMO_DATA=true
+DEMO_PASSWORD=<your own 12+ character password>
+```
 
-| Role | Demo email |
+Seeding runs only when the database has no users and creates one admin, one faculty member, and two students:
+
+| Role | Email |
 | --- | --- |
 | Admin | `admin@gmail.com` |
 | Faculty | `faculty@gmail.com` |
 | Student | `23102a040719@mbu.asia` |
 | Student | `raghs@gmail.com` |
 
-Seeding runs only when the database has no users. It does not reset existing accounts or passwords. Use demo seeding only with disposable data.
+The password is the value of `DEMO_PASSWORD` — it is never printed on the login page and never committed. Never enable demo seeding in production. For a real deployment, leave `SEED_DEMO_DATA=false` and create the first administrator yourself (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
 
-### Vercel demo login
+### Demo credentials that were previously public
 
-The deployed Vercel demo is configured to seed the same four accounts. Open the app’s **Sign in** page to see the email addresses and password:
+Earlier versions of this repository published a shared demo password in the README and on the login page. That password has been removed from the code, templates, and documentation. If you deployed an earlier version, treat that password as compromised: do not reuse it, and create fresh credentials for any deployment.
 
-**Shared password:** `CampusBridgeStudent2026!`
+### Supabase (production database)
 
-The admin account is public and can change or delete demo data. These credentials are for testing only. Do not enter real or private campus information.
+Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`, then run [`supabase_schema.sql`](supabase_schema.sql) once in the Supabase SQL editor. The script is idempotent and enables row-level security on every table. The service-role key must stay server-side. The app never sends the key to the browser.
 
-Vercel uses SQLite at `/tmp/campus_bridge.db` for this demo. `/tmp` is temporary and may not be shared between function instances, so accounts or changes can disappear or differ between requests. This setup is not suitable for persistent or production data.
+### Database migrations
 
-### Supabase setup
+- **SQLite (local):** versioned migrations in `db.py` (`SQLITE_MIGRATIONS`) run automatically at startup and are recorded in `schema_migrations`. They are additive and never drop data. See [`migrations/sqlite/README.md`](migrations/sqlite/README.md).
+- **Supabase (production):** the schema lives in `supabase_schema.sql`. Apply schema changes by updating that file and re-running it in the SQL editor.
 
-To use Supabase instead of SQLite, set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`, then run [`supabase_schema.sql`](supabase_schema.sql) in the Supabase SQL editor. It creates the catalog tables and inserts missing sample courses, and is safe to reapply. The service-role key must remain server-side and must never be added to browser code.
+### Optional integrations
 
-## Optional integrations
+| Variable | Feature | Behaviour when blank |
+| --- | --- | --- |
+| `JUDGE0_API_KEY` | Running code in the playground and grading coding assessments | Returns 503 "not configured"; UI shows a clear notice |
+| `GROQ_API_KEY` / `GROQ_MODEL` | AI assistant, code review, career match | Falls back to Cohere if set; otherwise 503 |
+| `COHERE_API_KEY` / `COHERE_MODEL` | AI fallback provider | 503 |
+| `GEMINI_API_KEY` | Standalone `CodeReviewBot` helper | Raises a clear "not configured" error |
+| `COOKIE_SECURE=true` | Secure session cookie over HTTPS | Session cookie works on local HTTP |
 
-- `JUDGE0_API_KEY` enables code execution and coding-assessment grading.
-- `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` select the Supabase database instead of local SQLite.
-- `GROQ_API_KEY` enables the in-app AI assistant, career recommendations, and code-review endpoint. Groq is preferred when configured.
-- `GROQ_MODEL` selects the Groq chat model; it defaults to `openai/gpt-oss-120b`.
-- `COHERE_API_KEY` and `COHERE_MODEL` provide an optional fallback when Groq is not configured.
-- `GEMINI_API_KEY` configures the standalone `CodeReviewBot` helper.
-- `COOKIE_SECURE=true` enables secure session cookies when serving over HTTPS.
+## Tests
+
+```bash
+# Backend (pytest): routes, auth, CSRF, RBAC, admin CRUD, assignments, attendance,
+# coding assessments, code rooms, chat, AI failure modes, migrations
+python -m pytest -q
+
+# End-to-end (Playwright, Chromium): full role journeys + responsive checks
+npm install
+npx playwright install chromium
+npx playwright test
+```
+
+Playwright starts its own server on `http://127.0.0.1:5057` with a disposable SQLite file in `e2e/.tmp/` and writes screenshots and reports to `e2e/artifacts/`. The E2E suite checks every page at 1440, 1366, 768, 390, and 360 px for layout overflow and browser console errors.
+
+## Deployment
+
+Production setup, environment variables, migrations, backups, and checklists are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). A `Procfile` and `wsgi.py` are included for Gunicorn/PaaS hosting.
+
+## Project documents
+
+- [docs/PROJECT_AUDIT.md](docs/PROJECT_AUDIT.md) — architecture, feature inventory, bugs, and remediation plan
+- [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md) — security findings, fixes, and remaining risks
+- [docs/TESTING_REPORT.md](docs/TESTING_REPORT.md) — exact test results and verification limits
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — production deployment guide
+- [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md) — release criteria and final status
 
 ## Architecture
 
-- `app.py` contains Flask routes, role checks, and integration workflows.
-- `db.py` selects Supabase when configured, otherwise initializes SQLite; a compatibility adapter keeps the existing route queries consistent.
-- `templates/` contains Jinja screens, shared layouts, and role navigation.
-- `static/css/` and `static/js/` contain the light design system and browser behavior.
-- `campus_bridge.db` is runtime state and is excluded from version control.
-
-## Security and deployment
-
-Passwords use bcrypt. Protected routes verify the role from SQLite, and account creation is restricted to administrators. Store secrets in the deployment environment, use HTTPS, set a stable random `SECRET_KEY`, and back up the SQLite database. Third-party execution and AI features require API credentials.
-
-For deployment, run behind a production WSGI server such as Gunicorn. SQLite requires persistent storage and a single application instance. The Vercel `/tmp` SQLite setup is demo-only; use Supabase or another persistent database for production data. Never use the public demo credentials in a real deployment.
+- `app.py` — Flask routes, access control, CSRF/rate limiting, integrations
+- `db.py` — SQLite/Supabase compatibility layer, baseline schema, migrations, optional demo seed
+- `supabase_schema.sql` — production PostgreSQL schema, RPC functions, RLS
+- `templates/` — `layouts/` (shared shells), `partials/` (role navigation), `errors/`, and page templates
+- `static/css/design-system.css` — design tokens and components; `static/css/style.css` imports it
+- `static/js/app.js` — shared shell, CSRF injection for fetch/form posts, toasts, code-editor tabs
+- `static/js/pages/` — page-specific scripts (no inline scripts; CSP compliant)
+- `tests/` — pytest suite; `e2e/` — Playwright config, server, helpers, and specs
+- `wsgi.py`, `Procfile`, `playwright.config.js`, `pytest.ini`, `.github/workflows/ci.yml`
 
 ## License
 

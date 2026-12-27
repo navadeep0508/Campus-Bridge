@@ -1,4 +1,5 @@
 {% extends "layouts/app.html" %}
+{% set suppress_layout_alerts = true %}
 {% block title %}Faculty timetable — Campus Bridge{% endblock %}
 {% block topbar_title %}Timetable{% endblock %}
 {% block topbar_subtitle %}<div class="topbar-subtitle">Publish class times for your assigned sections</div>{% endblock %}
@@ -8,6 +9,7 @@
 <div class="split-layout faculty-timetable-layout">
   <section class="panel"><div class="panel-header"><div><h2 class="panel-title">Add a class session</h2><p class="panel-desc">Times use your local campus time.</p></div></div>
     <div class="panel-body"><form method="post" action="{{ url_for('timetable_faculty') }}" class="form-stack">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
       <div class="form-field"><label for="subject">Class name</label><input id="subject" name="subject" maxlength="120" required placeholder="e.g. Data Structures"></div>
       <div class="form-row">
         <div class="form-field"><label for="semester">Semester</label><select id="semester" name="semester" required><option value="">Choose semester</option>{% for number in range(1, 9) %}<option value="{{ number }}">Semester {{ number }}</option>{% endfor %}</select></div>
@@ -26,7 +28,8 @@
   </section>
   <section class="panel"><div class="panel-header"><div><h2 class="panel-title">Your published classes</h2><p class="panel-desc">{{ entries|length }} class session{% if entries|length != 1 %}s{% endif %}</p></div></div>
     <div class="panel-body">
-      {% if entries %}<div class="timetable-entry-list">{% for entry in entries %}<article class="timetable-entry"><div class="timetable-entry-time"><span>{{ entry.day_of_week }}</span><strong>{{ entry.starts_at }}–{{ entry.ends_at }}</strong></div><div class="timetable-entry-details"><h3>{{ entry.subject }}</h3><p>Semester {{ entry.semester }} · Section {{ entry.section }}{% if entry.room %} · {{ entry.room }}{% endif %}</p></div><form method="post" action="{{ url_for('delete_timetable_entry', entry_id=entry.id) }}" onsubmit="return confirm('Remove this class session?')"><button type="submit" class="btn btn-ghost btn-sm" aria-label="Remove {{ entry.subject }} on {{ entry.day_of_week }}"><i data-lucide="trash-2"></i><span>Remove</span></button></form></article>{% endfor %}</div>
+      {% if entries %}<div class="timetable-entry-list">{% for entry in entries %}<article class="timetable-entry"><div class="timetable-entry-time"><span>{{ entry.day_of_week }}</span><strong>{{ entry.starts_at }}–{{ entry.ends_at }}</strong></div><div class="timetable-entry-details"><h3>{{ entry.subject }}</h3><p>Semester {{ entry.semester }} · Section {{ entry.section }}{% if entry.room %} · {{ entry.room }}{% endif %}</p></div><form method="post" action="{{ url_for('delete_timetable_entry', entry_id=entry.id) }}" data-confirm="Remove this class session?">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button type="submit" class="btn btn-ghost btn-sm" aria-label="Remove {{ entry.subject }} on {{ entry.day_of_week }}"><i data-lucide="trash-2"></i><span>Remove</span></button></form></article>{% endfor %}</div>
       {% else %}<div class="empty-state"><span class="empty-state-icon"><i data-lucide="calendar-days"></i></span><h3>No classes published yet</h3><p>Use the form to add a session. Your timetable will appear here and on students’ schedules.</p></div>{% endif %}
     </div>
   </section>

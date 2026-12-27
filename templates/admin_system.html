@@ -1,0 +1,56 @@
+{% extends "layouts/app.html" %}
+{% block title %}System status — Campus Bridge{% endblock %}
+{% block topbar_title %}System status{% endblock %}
+{% block topbar_subtitle %}<div class="topbar-subtitle">Database health and integration configuration</div>{% endblock %}
+{% block content %}
+<section class="page-header">
+  <div>
+    <span class="page-kicker">Administration</span>
+    <h1 class="page-title">Platform status</h1>
+    <p class="page-desc">Live checks from the server. Secrets are never shown on this page.</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="stat-row">
+    <article class="stat">
+      <div class="stat-label">Database connection</div>
+      <div class="stat-value" style="font-size:1.15rem">{% if status.healthy %}Connected{% else %}Unavailable{% endif %}</div>
+      <div class="stat-meta">{% if status.healthy %}Read query succeeded{% else %}The server could not reach the database{% endif %}</div>
+    </article>
+    <article class="stat">
+      <div class="stat-label">Database engine</div>
+      <div class="stat-value" style="font-size:1.15rem">{{ status.database }}</div>
+      <div class="stat-meta">{% if status.schema_version is not none %}Schema version {{ status.schema_version }}{% else %}Managed by Supabase SQL{% endif %}</div>
+    </article>
+    <article class="stat">
+      <div class="stat-label">Student accounts</div>
+      <div class="stat-value">{{ counts.students|default('—') }}</div>
+      <div class="stat-meta">Registered students</div>
+    </article>
+    <article class="stat">
+      <div class="stat-label">Active records</div>
+      <div class="stat-value" style="font-size:1.15rem">{{ counts.assignments|default('—') }} assignments</div>
+      <div class="stat-meta">{{ counts.submissions|default('—') }} submissions · {{ counts.coding_assessments|default('—') }} coding assessments · {{ counts.timetable_entries|default('—') }} timetable entries</div>
+    </article>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-header">
+    <div><h2 class="section-title">Integrations</h2><p class="section-desc">Features stay unavailable when their credentials are missing.</p></div>
+  </div>
+  <div class="panel">
+    <div class="panel-body">
+      <ul class="item-list">
+        {% for name, configured in integrations.items() %}
+        <li class="item-row">
+          <div class="item-main"><div class="item-title">{{ name }}</div></div>
+          <span class="badge {{ 'badge-success' if configured else 'badge-neutral' }}">{{ 'Configured' if configured else 'Not configured' }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+</section>
+{% endblock %}

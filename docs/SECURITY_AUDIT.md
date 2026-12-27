@@ -1,0 +1,57 @@
+# Campus Bridge — Security Audit
+
+Date: 2026-12-27
+Scope: Flask application (`app.py`, `db.py`, `code_review_bot.py`), templates, static assets, configuration, and database schema.
+Method: manual code review of every route, automated tests in `tests/test_security_and_workflows.py`, browser checks in `e2e/specs/journeys.spec.js`, and response-header inspection.
+
+Status legend: **Fixed** = code changed and covered by a test; **Mitigated** = reduced risk with residual limitation documented; **Open** = unresolved.
+
+---
+
+## 1. Findings
+
+| ID | Severity | Finding | Evidence before | Remediation | Status |
+| --- | --- | --- | --- | --- | --- |
+| S1 | Critical | No CSRF protection on state-changing requests | POST/PUT/DELETE routes accepted any origin-valid form/fetch | Per-session `csrf_token`; `verify_csrf` before-request rejects POST/PUT/PATCH/DELETE without a matching `X-CSRF-Token` header or `_csrf_token` form field (constant-time compare); JS injects the header into same-origin non-GET fetch and hidden fields into forms | Fixed — tests: `test_state_changes_require_csrf_token`, `test_csrf_token_accepted_as_form_field`, `test_csrf_token_mismatch_rejected`, E2E tampered POST → 403 |
+| S2 | Critical | Public demo credentials | Login page printed admin/faculty/student emails + shared password; README published `CampusBridgeStudent2026!` | Removed from templates, routes, README, and docs. Demo seeding is opt-in (`SEED_DEMO_DATA=true` + operator-chosen `DEMO_PASSWORD` ≥12 chars) and only runs on an empty DB | Fixed — `test_login_page_has_no_demo_credentials_and_shows_password_notice`, E2E login text assertion. **Operator action:** treat the old published password as compromised and never reuse it |
+| S3 | High | Broken access control / IDOR on assignment data | Any signed-in faculty could read submissions for any assignment via `/get_assignment_submissions/<id>`; `/get_assessment_links/<id>` returned links to any authenticated caller; students could submit to another department/semester | Ownership checks for faculty, cohort checks for students, 403/404 responses; `submit_assignment` validates branch + semester; `/get_faculty_assignments` still scoped by faculty id | Fixed — `test_assignment_lifecycle_cohort_rules_and_submissions` |
+| S4 | High | Room and chat authorization gaps | Non-participants could reach some room endpoints without a clean 403; `create_chat_room` accepted any "other" role for non-students; `/get_users` exposed a role directory to non-students; chat/room message lists had weak ordering | Participant guard on `update_code`, `get_room_messages`, `send_code_room_message`; room open auto-joins only the signed-in user; chat rooms restricted to student↔faculty pairs; `/get_users` returns only the opposite role; admin cannot use chat; sender/participant membership checks | Fixed — `test_code_room_lifecycle_and_participant_guard`, `test_chat_rooms_roles_and_outsider_guard` |
+| S5 | High | Client-trusted role / privilege escalation surface | Role was re-read from DB on requests, but several endpoints did their own partial checks and admin APIs returned redirects instead of denials | `enforce_role_access` central map covers every protected endpoint; verified DB role is written to the session **before** the membership check; non-GET/API requests receive JSON 401/403; page requests redirect to the caller's home | Fixed — `test_role_is_verified_against_database_and_escalation_fails`, `test_student_cannot_use_faculty_or_admin_endpoints` |
+| S6 | High | Weak session configuration | No explicit `HttpOnly`/`SameSite`/`Secure`/lifetime settings; default Flask cookie name and non-permanent sessions | `SESSION_COOKIE_HTTPONLY=True`, `SESSION_COOKIE_SAMESITE='Lax'`, `SESSION_COOKIE_SECURE` from `COOKIE_SECURE`, `SESSION_COOKIE_NAME='cb_session'`, `PERMANENT_SESSION_LIFETIME=8h`, `SESSION_REFRESH_EACH_REQUEST=True`; `session.permanent=True` and session regeneration on login | Fixed — `test_login_flow_sets_hardened_cookie_and_rejects_bad_credentials` (Secure flag verified by configuration; HTTPS-only in production) |
+| S7 | Medium | Information disclosure via error messages | Several routes returned `str(e)` to clients (DB, chat, rooms, AI); default Flask HTML error pages; unexpected exceptions returned stack traces in debug-like form | Generic client messages with `app.logger.exception(...)` server-side; unified error handlers returning JSON for API paths and `errors/error.html` otherwise; no tracebacks or exception text in responses | Fixed — `test_error_responses_are_html_for_pages_and_json_for_api`, `test_ai_endpoints_fail_gracefully_when_unconfigured` |
+| S8 | Medium | Missing security headers | No CSP, HSTS, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, or `Permissions-Policy` | `after_request` sets: CSP (`script-src 'self' https://unpkg.com`, no `unsafe-inline` for scripts), `nosniff`, `SAMEORIGIN`, `strict-origin-when-cross-origin`, `Permissions-Policy`, HSTS on HTTPS, `Cache-Control: no-store` for authenticated HTML | Fixed — `test_security_headers_and_cache_policy`, E2E header assertions. All inline `<script>` and `on*` handlers were removed from active templates so the CSP does not need `unsafe-inline` for scripts |
+| S9 | Medium | No brute-force / abuse limits | Unlimited login attempts, password attempts, chat and AI calls; code execution had only a basic throttle | Login: 10 attempts / 5 min per IP (429); password change: 10 / 5 min; chat and room messages: 60 / min; AI: 20 / min; assignment create: 30 / min; submission: 20 / min; coding assessment create: 30 / min; execution: 1 s spacing per user | Fixed — `test_login_is_rate_limited`, `test_ai_endpoints_rate_limited_and_errors_handled` |
+| S10 | Medium | Cross-origin writes | Origin/Referer check existed but ran after CSRF and only for some flows | `reject_cross_origin_writes` runs on all state-changing requests and compares Origin/Referer host with request host | Fixed — `test_cross_origin_writes_are_rejected` |
+| S11 | Medium | Weak input validation | Admin edit accepted arbitrary semester/email; assignment fields unvalidated; submission links arbitrary schemes; comments missing from schema | Validators for email format, semester 1–8, password length 12–72 bytes, field lengths; links must start with `http://` or `https://` (blocks `javascript:`); comments ≤1000 chars and stored; course PDF links rendered only for http(s) URLs | Fixed — `test_admin_student_crud_validation`, `test_assignment_lifecycle_cohort_rules_and_submissions` |
+| S12 | Medium | XSS risk in dynamic UI | Legacy pages interpolated values into HTML strings and inline handlers | Jinja autoescape on; every new page script builds DOM with `textContent`; no inline event handlers; CSP without script `unsafe-inline` | Fixed — `test_leaderboard_escapes_html_in_names`, template scan (no inline scripts/handlers in active templates) |
+| S13 | Medium | Secrets exposure risk | README documented keys loosely; `.env.example` had a `[TEMPLATE]` header; service-role key guidance incomplete | `.env.example` is placeholders only; no secrets in templates/JS; integration status page shows only configured/not configured; `.env` is git-ignored | Fixed — manual scan: no API keys or passwords in tracked files |
+| S14 | Low | Weak password policy | Only length ≥12 checked on some flows; same password allowed on change | Length 12–72 bytes enforced server-side on create/update; new password must differ from current; password confirmation required | Fixed — `test_password_change_validations_and_success` |
+| S15 | Low | SQL injection | Queries built with the compatibility layer; table/column names come from code, but identifier injection was possible if a caller passed user input | `_validate_identifier` rejects anything that is not `[A-Za-z_][A-Za-z0-9_]*`; all values bound as parameters | Fixed (existing) — `test_database_adapter_rejects_untrusted_identifiers` |
+| S16 | Low | Open redirect / SSRF / unsafe uploads | No redirect parameters; no user-controlled URL fetching; no uploads | Not applicable; submission links are stored and rendered as links, never fetched server-side | Reviewed — no change needed |
+| S17 | Low | Unauthenticated `/test-db` and schema-helper routes | DB info was reachable | Now admin-only (`test_db`, `create_assessments_table`, `create_assignment_submissions_table`) | Fixed |
+
+---
+
+## 2. Security controls after remediation
+
+- **Authentication:** bcrypt hashes; generic "Invalid credentials" for unknown email or wrong password; 401 status; per-IP login throttle; session regeneration with fresh CSRF token on login.
+- **Session:** `cb_session`, HttpOnly, SameSite=Lax, Secure when `COOKIE_SECURE=true`, 8-hour lifetime with sliding refresh; cleared on logout and after password change.
+- **Authorization:** every protected endpoint listed in `ROLE_ACCESS`; the DB role is authoritative; non-GET and API paths receive JSON errors; ownership/cohort checks inside data handlers.
+- **CSRF:** enforced before authorization for all state-changing methods; header or form field; per-session token; JS wrapper covers every fetch and form.
+- **Headers:** CSP, nosniff, SAMEORIGIN frame options (the only iframe allowed by CSP is youtube.com and none is currently embedded), referrer policy, permissions policy, HSTS over HTTPS, no-store for signed-in HTML.
+- **Secrets:** environment variables only; no keys in templates or JS; `.env` ignored; admin status page never shows secret values.
+- **AI/code execution:** keys can be blank; missing keys return 503 with a clear message and the UI reveals no stack trace; prompts include user text but responses are rendered as plain text (`textContent`/escaped).
+- **Database:** parameterised values, identifier validation, additive migrations, RLS enabled on every Supabase table; service-role key stays server-side.
+
+---
+
+## 3. Residual risks and operator actions
+
+1. **Rotate previously public credentials.** The old shared demo password was published in the repository history and on the previous login page. Anyone who deployed it must not reuse it; GitHub history still contains it unless the operator rewrites history (outside this task's scope).
+2. **Production secrets.** This audit did not have access to production environment variables, a Supabase project, or a hosting account; no credential rotation or Supabase policy test was performed.
+3. **Rate limiting is in-memory and per process.** With multiple Gunicorn workers, effective limits multiply by worker count; for strict global limits, add limits at the reverse proxy or a shared store. Restarts reset counters.
+4. **Migrations on Supabase.** `supabase_schema.sql` is idempotent, but it was not executed against a live Supabase database in this environment; verify RLS policies and that the service-role key is used only server-side before launch.
+5. **CSP allows `https://unpkg.com` for the pinned lucide icon script.** Consider self-hosting the icon bundle to remove the CDN from `script-src`.
+6. **`unsafe-inline` remains for styles** because templates use inline `style` attributes for one-off spacing; scripts do not use `unsafe-inline`.
+7. **Error logging.** Logs go to the process stream; in production ship them to a central log service with access control.
+8. **No multi-factor authentication or self-service password reset.** Password recovery is administrator-mediated; document this for users.

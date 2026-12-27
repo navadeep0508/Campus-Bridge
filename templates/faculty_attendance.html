@@ -1,575 +1,66 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Faculty Dashboard - Attendance</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <style>
-        :root {
-            --sidebar-width: 250px;
-            --header-height: 60px;
-            --primary-gradient: linear-gradient(90deg, #ffffff 0%, #ffffff 70%, #4CAF50 100%);
-            --secondary-gradient: linear-gradient(90deg, #4CAF50 0%, #81C784 100%);
-            --dark-gradient: linear-gradient(90deg, #333333 0%, #555555 100%);
-            --text-primary: #333333;
-            --text-light: #ffffff;
-            --text-secondary: #555555;
-            --bg-light: rgba(255, 255, 255, 0.8);
-            --card-bg: rgba(255, 255, 255, 0.9);
-            --card-border: rgba(76, 175, 80, 0.4);
-            --accent-color: #4CAF50;
-        }
+{% extends "layouts/app.html" %}
+{% block title %}Attendance — Campus Bridge{% endblock %}
+{% block topbar_title %}Attendance{% endblock %}
+{% block topbar_subtitle %}<div class="topbar-subtitle">Mark attendance for your assigned sections</div>{% endblock %}
+{% block content %}
+<div id="facultyAttendanceApp">
+<section class="page-header">
+  <div>
+    <span class="page-kicker">Academic</span>
+    <h1 class="page-title">Attendance</h1>
+    <p class="page-desc">Choose a section and date, then mark each student present or absent. Marking the same date again updates the existing record instead of adding a second one.</p>
+  </div>
+</section>
 
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-            font-family: 'Poppins', sans-serif;
-        }
-
-        body {
-            background: var(--primary-gradient);
-            color: var(--text-primary);
-            min-height: 100vh;
-        }
-
-        .dashboard-container {
-            display: flex;
-            min-height: 100vh;
-        }
-
-        /* Sidebar Styles */
-        .sidebar {
-            width: var(--sidebar-width);
-            background: var(--dark-gradient);
-            backdrop-filter: blur(10px);
-            color: var(--text-light);
-            position: fixed;
-            height: 100vh;
-            transition: all 0.3s ease;
-            z-index: 1000;
-            border-right: 1px solid var(--card-border);
-        }
-
-        .sidebar-header {
-            padding: 1.5rem;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-        }
-
-        .sidebar-header h2 {
-            font-size: 1.5rem;
-            font-weight: 600;
-            color: var(--text-light);
-        }
-
-        .nav-section {
-            padding: 1.5rem;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-        }
-
-        .nav-section h3 {
-            color: var(--text-light);
-            opacity: 0.8;
-        }
-
-        .nav-item {
-            display: flex;
-            align-items: center;
-            padding: 0.8rem 1rem;
-            color: var(--text-light);
-            text-decoration: none;
-            border-radius: 5px;
-            margin-bottom: 0.5rem;
-            transition: all 0.3s;
-            background: transparent;
-        }
-
-        .nav-item:hover, .nav-item.active {
-            background: rgba(76, 175, 80, 0.2);
-            color: var(--text-light);
-        }
-
-        .nav-item i {
-            margin-right: 1rem;
-            width: 20px;
-            text-align: center;
-        }
-
-        /* Main Content Styles */
-        .main-content {
-            flex: 1;
-            margin-left: var(--sidebar-width);
-            transition: margin-left 0.3s ease;
-            background: var(--primary-gradient);
-        }
-
-        /* Top Navigation */
-        .top-nav {
-            height: var(--header-height);
-            background: var(--dark-gradient);
-            backdrop-filter: blur(10px);
-            padding: 0 1.5rem;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-            position: sticky;
-            top: 0;
-            z-index: 100;
-            border-bottom: 1px solid var(--card-border);
-        }
-
-        .search-bar {
-            display: flex;
-            align-items: center;
-            background: rgba(76, 175, 80, 0.1);
-            padding: 0.5rem 1rem;
-            border-radius: 5px;
-            width: 300px;
-        }
-
-        .search-bar i {
-            color: var(--text-secondary);
-            margin-right: 0.5rem;
-        }
-
-        .search-bar input {
-            border: none;
-            background: none;
-            outline: none;
-            width: 100%;
-            color: var(--text-primary);
-        }
-
-        .search-bar input::placeholder {
-            color: var(--text-secondary);
-        }
-
-        /* Attendance Content Styles */
-        .attendance-container {
-            background: var(--card-bg);
-            backdrop-filter: blur(10px);
-            padding: 2rem;
-            border-radius: 10px;
-            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-            border: 1px solid var(--card-border);
-            margin: 2rem;
-        }
-
-        .attendance-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 2rem;
-        }
-
-        .attendance-header h1 {
-            font-size: 1.8rem;
-            font-weight: 600;
-            color: var(--text-primary);
-        }
-
-        .attendance-filters {
-            display: flex;
-            gap: 1rem;
-            margin-bottom: 2rem;
-        }
-
-        .filter-group {
-            display: flex;
-            flex-direction: column;
-            gap: 0.5rem;
-        }
-
-        .filter-group label {
-            color: var(--text-secondary);
-            font-size: 0.9rem;
-        }
-
-        .filter-group select,
-        .filter-group input {
-            background: rgba(76, 175, 80, 0.1);
-            border: 1px solid var(--card-border);
-            color: var(--text-primary);
-            padding: 0.5rem 1rem;
-            border-radius: 5px;
-            outline: none;
-            width: 200px;
-        }
-
-        .filter-group select:focus,
-        .filter-group input:focus {
-            border-color: var(--accent-color);
-        }
-
-        .attendance-table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-top: 1rem;
-            background: var(--card-bg);
-            border-radius: 10px;
-            overflow: hidden;
-            border: 1px solid var(--card-border);
-        }
-
-        .attendance-table th,
-        .attendance-table td {
-            padding: 1rem;
-            text-align: left;
-            border-bottom: 1px solid var(--card-border);
-        }
-
-        .attendance-table th {
-            background: rgba(76, 175, 80, 0.1);
-            color: var(--text-secondary);
-            font-weight: 500;
-        }
-
-        .attendance-table td {
-            color: var(--text-primary);
-        }
-
-        .status-select {
-            background: rgba(76, 175, 80, 0.1);
-            border: 1px solid var(--card-border);
-            color: var(--text-primary);
-            padding: 0.5rem;
-            border-radius: 5px;
-            width: 100%;
-            outline: none;
-        }
-
-        .status-select:focus {
-            border-color: var(--accent-color);
-        }
-
-        .save-button {
-            background: var(--accent-color);
-            color: var(--text-light);
-            padding: 0.8rem 1.5rem;
-            border-radius: 5px;
-            border: none;
-            cursor: pointer;
-            font-weight: 500;
-            transition: all 0.3s;
-            display: flex;
-            align-items: center;
-            gap: 0.5rem;
-            margin-top: 2rem;
-        }
-
-        .save-button:hover {
-            background: rgba(76, 175, 80, 0.8);
-        }
-
-        .save-button i {
-            font-size: 1.1rem;
-        }
-
-        /* Responsive Design */
-        @media (max-width: 768px) {
-            .sidebar {
-                width: 60px;
-            }
-
-            .sidebar-header h2,
-            .nav-section h3,
-            .nav-item span {
-                display: none;
-            }
-
-            .nav-item {
-                padding: 0.8rem;
-                justify-content: center;
-            }
-
-            .nav-item i {
-                margin-right: 0;
-            }
-
-            .main-content {
-                margin-left: 60px;
-            }
-
-            .attendance-filters {
-                flex-direction: column;
-            }
-
-            .filter-group select,
-            .filter-group input {
-                width: 100%;
-            }
-        }
-    </style>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-
-</head>
-<body>
-    <div class="dashboard-container">
-        <!-- Sidebar -->
-        <aside class="sidebar">
-            <div class="sidebar-header">
-                <h2>Campus Bridge</h2>
-            </div>
-
-            <nav class="sidebar-nav">
-                <div class="nav-section">
-                    <h3>Main</h3>
-                    <a href="{{ url_for('faculty_home') }}" class="nav-item">
-                        <i class="fas fa-home"></i>
-                        <span>Dashboard</span>
-                    </a>
-                    <a href="{{ url_for('faculty_chat') }}" class="nav-item active">
-                        <i class="fas fa-home"></i>
-                        <span>Student interaction</span>
-                    </a>
-                </div>
-
-                <div class="nav-section">
-                    <h3>Academic</h3>
-                    <a href="{{ url_for('faculty_attendance') }}" class="nav-item active">
-                        <i class="fas fa-calendar-check"></i>
-                        <span>Attendance</span>
-                    </a>
-                    <a href="{{ url_for('timetable_faculty') }}" class="nav-item">
-                        <i class="fas fa-clock"></i>
-                        <span>Timetable</span>
-                    </a>
-                    <div class="nav-subsection">
-                        <a href="{{ url_for('faculty_assignments') }}" class="nav-item">
-                            <i class="fas fa-book"></i>
-                            <span>Academic Assignments</span>
-                        </a>
-                    </div>
-                </div>
-
-                <div class="nav-section">
-                    <h3>Coding</h3>
-                    <div class="nav-subsection">
-                        <a href="{{ url_for('faculty_coding_assessment') }}" class="nav-item">
-                            <i class="fas fa-tasks"></i>
-                            <span>Coding Assignments</span>
-                        </a>
-                    </div>
-                </div>
-            </nav>
-        </aside>
-
-        <!-- Main Content -->
-        <main class="main-content">
-            <!-- Top Navigation -->
-            <header class="top-nav">
-                <div class="search-bar">
-                    <i class="fas fa-search"></i>
-                    <input type="text" aria-label="Search students" placeholder="Search students...">
-                </div>
-            </header>
-
-            <!-- Attendance Content -->
-            <div class="attendance-container">
-                <div class="attendance-header">
-                    <h1>Mark Attendance</h1>
-                </div>
-
-                <div class="attendance-filters">
-                    <div class="filter-group">
-                        <label for="section">Select Section</label>
-                        <select id="section">
-                            <option value="">Select a section</option>
-                            <!-- Sections will be populated dynamically -->
-                        </select>
-                    </div>
-
-                    <div class="filter-group">
-                        <label for="date">Date</label>
-                        <input type="date" id="date">
-                    </div>
-                </div>
-
-                <div class="table-responsive">
-                    <table class="attendance-table">
-                        <thead>
-                            <tr>
-                                <th>Roll Number</th>
-                                <th>Name</th>
-                                <th>Current Attendance</th>
-                                <th>Status</th>
-                            </tr>
-                        </thead>
-                        <tbody id="studentsList">
-                            <!-- Students will be populated dynamically -->
-                        </tbody>
-                    </table>
-                </div>
-
-                <button id="saveAttendance" class="save-button" type="button">
-                    <i class="fas fa-save"></i>
-                    Save Attendance
-                </button>
-            </div>
-        </main>
+<section class="panel">
+  <div class="panel-body">
+    <div class="form-row">
+      <div class="form-field">
+        <label for="sectionSelect">Section</label>
+        <select id="sectionSelect" class="select" disabled><option value="">Loading sections...</option></select>
+      </div>
+      <div class="form-field">
+        <label for="dateInput">Class date</label>
+        <input type="date" id="dateInput">
+      </div>
     </div>
+    <div class="form-actions mt-3">
+      <button type="button" class="btn btn-secondary" id="loadRosterButton"><i data-lucide="refresh-cw" aria-hidden="true"></i> Load roster</button>
+    </div>
+  </div>
+</section>
 
-    <script>
-        document.addEventListener('DOMContentLoaded', function() {
-            const sectionSelect = document.getElementById('section');
-            const dateInput = document.getElementById('date');
-            const studentsList = document.getElementById('studentsList');
-            const saveButton = document.getElementById('saveAttendance');
-            const searchInput = document.querySelector('.search-bar input');
+<section class="panel mt-4" id="rosterPanel" hidden>
+  <div class="panel-header">
+    <div><h2 class="panel-title" id="rosterTitle">Roster</h2><p class="panel-desc" id="rosterMeta"></p></div>
+    <div class="item-actions">
+      <button type="button" class="btn btn-ghost btn-sm" id="allPresent">Mark all present</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="allAbsent">Mark all absent</button>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table" id="rosterTable">
+      <thead><tr><th scope="col">Student</th><th scope="col">Roll number</th><th scope="col">Recorded so far</th><th scope="col">Status for this class</th></tr></thead>
+      <tbody id="rosterBody"></tbody>
+    </table>
+  </div>
+  <div class="panel-body" style="border-top:1px solid var(--cb-border)">
+    <div class="flex items-center justify-between gap-3 flex-wrap">
+      <p class="text-sm text-muted" id="attendanceSummary" aria-live="polite"></p>
+      <button type="button" class="btn btn-primary" id="saveAttendance"><i data-lucide="check" aria-hidden="true"></i> Save attendance</button>
+    </div>
+  </div>
+</section>
 
-            // Set today's date as default
-            dateInput.value = new Date().toISOString().split('T')[0];
-
-            // Fetch sections
-            fetch('/get_sections')
-                .then(response => response.json())
-                .then(sections => {
-                    sections.forEach(section => {
-                        const option = document.createElement('option');
-                        option.value = section;
-                        option.textContent = section;
-                        sectionSelect.appendChild(option);
-                    });
-                })
-                .catch(error => {
-                    console.error('Error fetching sections:', error);
-                    alert('Failed to load sections');
-                });
-
-            // Function to create student row
-            function createStudentRow(student) {
-                const row = document.createElement('tr');
-                const cells = [student.roll_number || 'N/A', student.name || '', student.attendance || '0/0'];
-                cells.forEach(value => { const cell = document.createElement('td'); cell.textContent = value; row.appendChild(cell); });
-                const actionCell = document.createElement('td');
-                const select = document.createElement('select');
-                select.className = 'status-select';
-                select.dataset.studentId = String(student.id);
-                select.innerHTML = '<option value="present">Present</option><option value="absent">Absent</option>';
-                actionCell.appendChild(select); row.appendChild(actionCell);
-                return row;
-            }
-
-            // Function to filter students based on search input
-            function filterStudents(students, searchTerm) {
-                if (!searchTerm) return students;
-                searchTerm = searchTerm.toLowerCase();
-                return students.filter(student => 
-                    student.name.toLowerCase().includes(searchTerm) ||
-                    student.roll_number?.toLowerCase().includes(searchTerm)
-                );
-            }
-
-            // Fetch students when section is selected
-            sectionSelect.addEventListener('change', function() {
-                const section = this.value;
-                if (section) {
-                    fetch(`/get_students?section=${section}`)
-                        .then(response => response.json())
-                        .then(students => {
-                            studentsList.innerHTML = '';
-                            if (students.length === 0) {
-                                const row = document.createElement('tr');
-                                row.innerHTML = `
-                                    <td colspan="4" style="text-align: center; padding: 2rem;">
-                                        No students found in this section
-                                    </td>
-                                `;
-                                studentsList.appendChild(row);
-                            } else {
-                                students.forEach(student => {
-                                    studentsList.appendChild(createStudentRow(student));
-                                });
-                            }
-                        })
-                        .catch(error => {
-                            console.error('Error fetching students:', error);
-                            alert('Failed to load students');
-                        });
-                } else {
-                    studentsList.innerHTML = '';
-                }
-            });
-
-            // Search functionality
-            searchInput.addEventListener('input', function() {
-                const searchTerm = this.value;
-                const rows = studentsList.querySelectorAll('tr');
-                rows.forEach(row => {
-                    const name = row.querySelector('td:nth-child(2)').textContent.toLowerCase();
-                    const rollNumber = row.querySelector('td:nth-child(1)').textContent.toLowerCase();
-                    if (name.includes(searchTerm.toLowerCase()) || 
-                        rollNumber.includes(searchTerm.toLowerCase())) {
-                        row.style.display = '';
-                    } else {
-                        row.style.display = 'none';
-                    }
-                });
-            });
-
-            // Save attendance
-            saveButton.addEventListener('click', function() {
-                const section = sectionSelect.value;
-                const date = dateInput.value;
-                const attendanceData = [];
-
-                if (!section) {
-                    alert('Please select a section');
-                    return;
-                }
-
-                if (!date) {
-                    alert('Please select a date');
-                    return;
-                }
-
-                document.querySelectorAll('.status-select').forEach(select => {
-                    attendanceData.push({
-                        student_id: select.dataset.studentId,
-                        status: select.value
-                    });
-                });
-
-                if (attendanceData.length === 0) {
-                    alert('No students to mark attendance for');
-                    return;
-                }
-
-                fetch('/mark_attendance', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({
-                        section: section,
-                        date: date,
-                        attendance: attendanceData
-                    })
-                })
-                .then(response => response.json())
-                .then(data => {
-                    if (data.message) {
-                        alert('Attendance saved successfully!');
-                        // Refresh the page to show updated attendance
-                        location.reload();
-                    } else {
-                        alert('Error saving attendance: ' + data.error);
-                    }
-                })
-                .catch(error => {
-                    console.error('Error:', error);
-                    alert('Failed to save attendance');
-                });
-            });
-        });
-    </script>
-  <script src="https://unpkg.com/lucide@0.469.0"></script>
-  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
-</body>
-</html> 
+<section class="panel mt-4" id="emptyRoster" hidden>
+  <div class="empty-state">
+    <span class="empty-state-icon" aria-hidden="true"><i data-lucide="users"></i></span>
+    <h3>No students in this section</h3>
+    <p>Students appear here after they are assigned to the section.</p>
+  </div>
+</section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/pages/faculty-attendance.js') }}" defer></script>
+{% endblock %}

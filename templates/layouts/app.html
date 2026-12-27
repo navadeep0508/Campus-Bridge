@@ -1,16 +1,15 @@
 {% extends "layouts/base.html" %}
 
 {% block body %}
+<a class="skip-link" href="#mainContent">Skip to main content</a>
 <div class="app-shell" id="appShell">
   <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 
-  <aside class="app-sidebar" id="appSidebar">
-    <div class="sidebar-brand">
-      <div class="brand-mark" aria-hidden="true">
-        <i data-lucide="graduation-cap"></i>
-      </div>
+  <aside class="app-sidebar" id="appSidebar" aria-label="Sidebar">
+    <a class="sidebar-brand" href="{{ url_for('home') }}" aria-label="Campus Bridge home">
+      <span class="brand-mark" aria-hidden="true"><i data-lucide="graduation-cap"></i></span>
       <span class="brand-text">Campus Bridge</span>
-    </div>
+    </a>
 
     {% if session.get('role') == 'faculty' %}
       {% include "partials/faculty_nav.html" %}
@@ -22,22 +21,25 @@
 
     <div class="sidebar-footer">
       <a href="{{ url_for('change_password') }}" class="nav-item">
-        <i data-lucide="key-round"></i><span class="nav-label sidebar-footer-text">Password</span>
+        <i data-lucide="key-round" aria-hidden="true"></i><span class="nav-label sidebar-footer-text">Password</span>
       </a>
-      <a href="{{ url_for('logout') }}" class="nav-item">
-        <i data-lucide="log-out"></i><span class="nav-label sidebar-footer-text">Sign out</span>
-      </a>
+      <form method="post" action="{{ url_for('logout') }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="nav-item w-full">
+          <i data-lucide="log-out" aria-hidden="true"></i><span class="nav-label sidebar-footer-text">Sign out</span>
+        </button>
+      </form>
     </div>
   </aside>
 
   <div class="app-main">
     <header class="app-topbar">
       <div class="topbar-left">
-        <button type="button" class="icon-btn menu-toggle" id="menuToggle" aria-label="Open menu">
-          <i data-lucide="menu"></i>
+        <button type="button" class="icon-btn menu-toggle" id="menuToggle" aria-label="Open menu" aria-controls="appSidebar" aria-expanded="false">
+          <i data-lucide="menu" aria-hidden="true"></i>
         </button>
         <button type="button" class="icon-btn sidebar-collapse-toggle" id="sidebarCollapse" aria-label="Collapse sidebar" aria-expanded="true">
-          <i data-lucide="panel-left"></i>
+          <i data-lucide="panel-left" aria-hidden="true"></i>
         </button>
         <div>
           <div class="topbar-title">{% block topbar_title %}Campus Bridge{% endblock %}</div>
@@ -49,12 +51,12 @@
       </div>
     </header>
 
-    <main class="app-content {% block content_class %}{% endblock %}">
-      {% if error %}
-      <div class="alert alert-error" role="alert">{{ error }}</div>
+    <main class="app-content {% block content_class %}{% endblock %}" id="mainContent" tabindex="-1">
+      {% if error and not suppress_layout_alerts %}
+      <div class="alert alert-error" role="alert"><i data-lucide="circle-alert" aria-hidden="true"></i><span>{{ error }}</span></div>
       {% endif %}
-      {% if success %}
-      <div class="alert alert-success" role="status">{{ success }}</div>
+      {% if success and not suppress_layout_alerts %}
+      <div class="alert alert-success" role="status"><i data-lucide="circle-check" aria-hidden="true"></i><span>{{ success }}</span></div>
       {% endif %}
       {% block content %}{% endblock %}
     </main>

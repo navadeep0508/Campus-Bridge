@@ -5,13 +5,15 @@ from dotenv import load_dotenv
 load_dotenv()
 import time
 import bcrypt
+import hmac
+import secrets
 from functools import wraps
 import json
 import threading
 from collections import defaultdict
-from datetime import datetime as dt, timezone
+from datetime import datetime as dt, timedelta, timezone
 from urllib.parse import urlsplit
-from db import supabase, init_db, _get_connection, USING_SUPABASE
+from db import supabase, init_db, _get_connection, USING_SUPABASE, record_migration_version
 
 # Explicitly import Cohere to handle potential import issues
 try:
@@ -21,11 +23,16 @@ except ImportError:
 
 app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY') or os.urandom(32)
+if not os.environ.get('SECRET_KEY'):
+    app.logger.warning('SECRET_KEY is not set; using a random key. Sessions end when the server restarts.')
 app.config.update(
     MAX_CONTENT_LENGTH=1_000_000,
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE='Lax',
     SESSION_COOKIE_SECURE=os.environ.get('COOKIE_SECURE', '').lower() in {'1', 'true', 'yes'},
+    SESSION_COOKIE_NAME='cb_session',
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+    SESSION_REFRESH_EACH_REQUEST=True,
 )
 
 LANGUAGE_IDS = {'python': 71, 'javascript': 63, 'java': 62, 'c': 50, 'cpp': 54, 'c++': 54}
@@ -33,6 +40,64 @@ EXECUTION_INTERVAL = 1.0
 _execution_lock = threading.Lock()
 _last_execution_by_client = defaultdict(float)
 _login_attempts = defaultdict(list)
+_rate_events = defaultdict(list)
+CSRF_SESSION_KEY = 'csrf_token'
+API_PATH_PREFIXES = (
+    '/api/', '/run', '/submit', '/submit_assessment', '/submit_assignment', '/mark_attendance',
+    '/create_', '/join_', '/leave_', '/update_code', '/update_password', '/send_', '/get_',
+    '/add_', '/edit_', '/delete_', '/faculty/assignments',
+)
+
+
+def _csrf_token():
+    """Return the per-session CSRF token, creating it on first use."""
+    token = session.get(CSRF_SESSION_KEY)
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session[CSRF_SESSION_KEY] = token
+    return token
+
+
+def _is_api_request():
+    return (
+        request.is_json
+        or request.path.startswith(API_PATH_PREFIXES)
+        or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+    )
+
+
+def _rate_limited(scope, limit, window_seconds, key=None):
+    """Fixed-window in-memory throttle for sensitive endpoints."""
+    now = time.monotonic()
+    identity = key or session.get('user_id') or request.remote_addr or 'anonymous'
+    bucket_key = f'{scope}:{identity}'
+    with _execution_lock:
+        events = [stamp for stamp in _rate_events[bucket_key] if now - stamp < window_seconds]
+        if len(events) >= limit:
+            _rate_events[bucket_key] = events
+            return True
+        events.append(now)
+        _rate_events[bucket_key] = events
+        if len(_rate_events) > 5000:
+            cutoff = now - 3600
+            for stored_key, stamps in list(_rate_events.items()):
+                if not stamps or stamps[-1] < cutoff:
+                    _rate_events.pop(stored_key, None)
+    return False
+
+
+@app.before_request
+def verify_csrf():
+    """Reject state-changing requests without the session CSRF token."""
+    if request.method not in {'POST', 'PUT', 'PATCH', 'DELETE'}:
+        return None
+    expected = session.get(CSRF_SESSION_KEY)
+    supplied = request.headers.get('X-CSRF-Token') or request.form.get('_csrf_token')
+    if expected and supplied and hmac.compare_digest(str(supplied), str(expected)):
+        return None
+    if _is_api_request():
+        return jsonify({'error': 'Your session expired. Reload the page and try again.'}), 403
+    return _error_page(403, 'Session expired', 'Your session expired or the form is stale. Reload the page and try again.'), 403
 
 ROLE_ACCESS = {
     'change_password': {'student', 'faculty', 'admin'},
@@ -58,6 +123,10 @@ ROLE_ACCESS = {
     'faculty_admin': {'admin'}, 'students_admin': {'admin'}, 'dashboard_admin': {'admin'},
     'add_faculty': {'admin'}, 'add_student': {'admin'}, 'edit_student': {'admin'}, 'delete_student': {'admin'},
     'get_assignment_submissions': {'faculty', 'admin'},
+    'update_faculty_assignment': {'faculty'},
+    'delete_faculty_assignment': {'faculty'},
+    'edit_faculty': {'admin'}, 'delete_faculty': {'admin'},
+    'healthz': None,
     'get_assessment_links': {'student', 'faculty', 'admin'},
     'add_assessment_link': {'faculty'},
     'code_room': {'student', 'faculty'}, 'create_code_room': {'student', 'faculty'},
@@ -68,7 +137,37 @@ ROLE_ACCESS = {
     'send_chat_message': {'student', 'faculty'}, 'get_users': {'student', 'faculty'},
     'get_current_user_id': {'student', 'faculty', 'admin'},
     'get_chat_messages': {'student', 'faculty'},
+    'profile': {'student', 'faculty', 'admin'},
+    'admin_system': {'admin'},
 }
+
+@app.errorhandler(400)
+@app.errorhandler(403)
+@app.errorhandler(404)
+@app.errorhandler(405)
+@app.errorhandler(413)
+@app.errorhandler(429)
+@app.errorhandler(500)
+def handle_http_error(error):
+    code = getattr(error, 'code', 500) or 500
+    messages = {
+        400: ('Bad request', 'The request could not be understood. Check the details and try again.'),
+        403: ('Access denied', 'You do not have permission to open this page.'),
+        404: ('Page not found', 'The page you asked for does not exist or was moved.'),
+        405: ('Method not allowed', 'That action is not available on this page.'),
+        413: ('File too large', 'The submitted content is larger than the server allows.'),
+        429: ('Too many requests', 'You are sending requests quickly. Wait a moment and try again.'),
+        500: ('Something went wrong', 'The server could not complete the request. Try again shortly.'),
+    }
+    title, message = messages.get(code, messages[500])
+    if _is_api_request():
+        return jsonify({'error': message}), code
+    return _error_page(code, title, message), code
+
+
+def _error_page(code, title, message):
+    return render_template('errors/error.html', code=code, title=title, message=message)
+
 
 # Initialize local SQLite database (replaces Supabase)
 init_db()
@@ -81,9 +180,10 @@ def enforce_role_access():
     if not allowed_roles:
         return None
 
+    expects_json = request.method not in {'GET', 'HEAD', 'OPTIONS'} or _is_api_request()
     user_id = session.get('user_id')
     if not user_id:
-        if request.is_json or request.path.startswith(('/api/', '/get_', '/send_', '/create_', '/submit_', '/mark_', '/update_')):
+        if expects_json:
             return jsonify({'error': 'Authentication required'}), 401
         return redirect(url_for('login'))
 
@@ -99,16 +199,16 @@ def enforce_role_access():
         return jsonify({'error': 'Authentication required'}), 401
 
     role = user.get('role')
-    if role not in allowed_roles:
-        if request.is_json or request.path.startswith(('/api/', '/get_', '/send_', '/create_', '/submit_', '/mark_', '/update_')):
-            return jsonify({'error': 'You do not have access to this action'}), 403
-        return redirect(url_for('home_page'))
-
+    # Always mirror the verified database role into the session.
     session['role'] = role
     if role == 'faculty':
         session['faculty_id'] = user['id']
     else:
         session.pop('faculty_id', None)
+    if role not in allowed_roles:
+        if expects_json:
+            return jsonify({'error': 'You do not have access to this action'}), 403
+        return redirect(url_for('home_page'))
     return None
 
 
@@ -132,6 +232,16 @@ def add_security_headers(response):
     response.headers.setdefault('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
     if request.is_secure:
         response.headers.setdefault('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
+    response.headers.setdefault(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'self' https://unpkg.com; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data:; "
+        "connect-src 'self'; frame-src https://www.youtube.com; object-src 'none'; "
+        "base-uri 'self'; form-action 'self'; frame-ancestors 'self'",
+    )
+    if session.get('user_id') and response.mimetype == 'text/html':
+        response.headers.setdefault('Cache-Control', 'no-store')
     # Let the shared legacy-navigation adapter choose the correct role menu on
     # older standalone templates that predate the common Jinja app layout.
     if response.mimetype == 'text/html' and not response.direct_passthrough:
@@ -168,10 +278,17 @@ def expose_active_navigation():
         'leaderboard': {'student_leaderboard'},
         'faculty': {'faculty_admin'},
         'students': {'students_admin'},
+        'profile': {'profile'},
+        'system': {'admin_system'},
     }
     endpoint = request.endpoint or ''
     active_nav = next((key for key, endpoints in endpoint_groups.items() if endpoint in endpoints), '')
-    return {'active_nav': active_nav}
+    return {
+        'active_nav': active_nav,
+        'csrf_token': _csrf_token,
+        'ai_configured': ai_provider_configured(),
+        'execution_configured': bool(JUDGE0_API_HEADERS.get('x-rapidapi-key')),
+    }
 
 JUDGE0_API_URL = 'https://judge0-ce.p.rapidapi.com/submissions'
 JUDGE0_API_HEADERS = {
@@ -303,12 +420,61 @@ def home_page():
         app.logger.exception('Request processing failed')
         return render_template('dashboard_redesign.html', error='An error occurred')
 
+@app.route('/profile')
+def profile():
+    user_id = session.get('user_id')
+    if not user_id:
+        return redirect(url_for('login'))
+    try:
+        rows = supabase.table('users').select(
+            'id', 'name', 'email', 'role', 'roll_number', 'branch', 'section', 'semester', 'subject', 'points', 'created_at'
+        ).eq('id', user_id).limit(1).execute().data
+    except Exception:
+        app.logger.exception('Profile could not be loaded')
+        return render_template('profile.html', error='Your profile could not be loaded. Try again shortly.'), 503
+    if not rows:
+        session.clear()
+        return redirect(url_for('login'))
+    return render_template('profile.html', profile=rows[0])
+
+
+@app.route('/admin/system')
+@admin_required
+def admin_system():
+    status = {'database': 'Supabase PostgreSQL' if USING_SUPABASE else 'SQLite', 'schema_version': None, 'healthy': False}
+    counts = {}
+    try:
+        supabase.table('users').select('id').limit(1).execute()
+        status['healthy'] = True
+        status['schema_version'] = record_migration_version()
+        for key, table in (
+            ('students', 'users'), ('assignments', 'assessments'), ('submissions', 'assignment_submissions'),
+            ('coding_assessments', 'coding_assessments'), ('timetable_entries', 'timetable_entries'),
+        ):
+            if key == 'students':
+                counts[key] = supabase.table(table).select('count').eq('role', 'student').execute().data[0]['count']
+            else:
+                counts[key] = supabase.table(table).select('count').execute().data[0]['count']
+    except Exception:
+        app.logger.exception('System status check failed')
+        status['healthy'] = False
+    integrations = {
+        'Groq AI': bool(GROQ_API_KEY),
+        'Cohere AI': bool(co),
+        'Judge0 code execution': bool(JUDGE0_API_HEADERS.get('x-rapidapi-key')),
+        'Gemini code review helper': bool(os.environ.get('GEMINI_API_KEY')),
+        'Secure cookies': bool(app.config.get('SESSION_COOKIE_SECURE')),
+    }
+    return render_template('admin_system.html', status=status, counts=counts, integrations=integrations)
+
+
+def _login_page(**context):
+    context.setdefault('notice', 'Your password was updated. Sign in with your new password.' if request.args.get('changed') else '')
+    return render_template('login_redesign.html', **context)
+
+
 @app.route('/login', methods=['GET', 'POST'])
 def login():
-    demo_credentials_enabled = (
-        os.environ.get('VERCEL') == '1'
-        and os.environ.get('SEED_DEMO_DATA', '').strip().lower() in {'1', 'true', 'yes'}
-    )
     if request.method == 'POST':
         now = time.monotonic()
         address = request.remote_addr or 'unknown'
@@ -316,58 +482,71 @@ def login():
             attempts = [stamp for stamp in _login_attempts[address] if now - stamp < 300]
             _login_attempts[address] = attempts
             if len(attempts) >= 10:
-                return render_template('login_redesign.html', error='Too many sign-in attempts. Wait a few minutes and try again.', demo_credentials_enabled=demo_credentials_enabled), 429
+                return _login_page(error='Too many sign-in attempts. Wait a few minutes and try again.'), 429
         email = request.form.get('email', '').strip().casefold()
         password = request.form.get('password', '')
         if not email or len(email) > 254 or not password or len(password.encode('utf-8')) > 72:
-            return render_template('login_redesign.html', error='Invalid credentials', demo_credentials_enabled=demo_credentials_enabled)
+            return _login_page(error='Invalid credentials'), 401
 
         try:
-            # Fetch user by email
             response = supabase.table('users').select('*').eq('email', email).execute()
             user = response.data[0] if response.data else None
+        except Exception:
+            app.logger.exception('Sign-in failed while reading the account')
+            return _login_page(error='Sign-in is temporarily unavailable. Try again shortly.'), 503
 
-            if user:
-                # Verify password
-                if bcrypt.checkpw(password.encode('utf-8'), user['password'].encode('utf-8')):
-                    session.clear()
-                    with _execution_lock:
-                        _login_attempts.pop(address, None)
-                    session['user_id'] = user['id']
-                    session['role'] = user['role']  # Store the user's role in the session
-                    
-                    # Check if user is admin
-                    if user['role'] == 'admin':
-                        return redirect(url_for('dashboard_admin'))
-                    elif user['role'] == 'faculty':
-                        session['faculty_id'] = user['id']  # Set faculty_id for faculty users
-                        return redirect(url_for('faculty_home'))
-                    else:
-                        return redirect(url_for('home_page'))
-                else:
-                    with _execution_lock:
-                        _login_attempts[address].append(now)
-                    return render_template('login_redesign.html', error='Invalid credentials', demo_credentials_enabled=demo_credentials_enabled)
-            else:
-                with _execution_lock:
-                    _login_attempts[address].append(now)
-                    return render_template('login_redesign.html', error='Invalid credentials', demo_credentials_enabled=demo_credentials_enabled)
-        except Exception as e:
-            app.logger.exception('Request processing failed')
-            return render_template('login_redesign.html', error='An error occurred', demo_credentials_enabled=demo_credentials_enabled)
+        valid = False
+        if user and isinstance(user.get('password'), str):
+            try:
+                valid = bcrypt.checkpw(password.encode('utf-8'), user['password'].encode('utf-8'))
+            except ValueError:
+                valid = False
+        if not valid:
+            with _execution_lock:
+                _login_attempts[address].append(now)
+            return _login_page(error='Invalid credentials'), 401
 
-    return render_template('login_redesign.html', demo_credentials_enabled=demo_credentials_enabled)
+        session.clear()
+        session.permanent = True
+        with _execution_lock:
+            _login_attempts.pop(address, None)
+        session['user_id'] = user['id']
+        session['role'] = user['role']
+        _csrf_token()
+        if user['role'] == 'admin':
+            return redirect(url_for('dashboard_admin'))
+        if user['role'] == 'faculty':
+            session['faculty_id'] = user['id']
+            return redirect(url_for('faculty_home'))
+        return redirect(url_for('home_page'))
 
-@app.route('/logout')
+    return _login_page()
+
+
+@app.route('/logout', methods=['GET', 'POST'])
 def logout():
     session.clear()
     return redirect(url_for('home'))
+
+
+@app.route('/healthz')
+def healthz():
+    try:
+        supabase.table('users').select('id').limit(1).execute()
+        return jsonify({
+            'status': 'ok',
+            'database': 'supabase' if USING_SUPABASE else 'sqlite',
+            'schema_version': record_migration_version(),
+        }), 200
+    except Exception:
+        app.logger.exception('Health check failed')
+        return jsonify({'status': 'error', 'database': 'unavailable'}), 503
 
 @app.route('/compiler')
 def compiler():
     problem_id = request.args.get('problem_id', type=int)
     problem = CODING_PROBLEMS.get(problem_id) if problem_id else None
-    return render_template('compiler.html', problem=problem)
+    return render_template('compiler.html', problem=problem, execution_configured=bool(JUDGE0_API_HEADERS.get('x-rapidapi-key')))
 
 def _execution_rate_limit():
     now = time.monotonic()
@@ -480,7 +659,7 @@ def run_code():
 def test_db():
     try:
         response = supabase.table('users').select('id').limit(1).execute()
-        return jsonify({"success": "SQLite connection is working", "user_count": supabase.table('users').select('count').execute().data[0]['count']}), 200
+        return jsonify({"success": "Database connection is working", "user_count": supabase.table('users').select('count').execute().data[0]['count']}), 200
     except Exception:
         app.logger.exception("Database health check failed")
         return jsonify({"error": "Database health check failed"}), 500
@@ -493,22 +672,33 @@ def update_password():
     confirm_password = request.form.get('confirm-password', '')
     if not user_id:
         return redirect(url_for('login'))
+    if _rate_limited('password', 10, 300):
+        return render_template('confirm_password.html', error='Too many password attempts. Wait a few minutes and try again.'), 429
     if not 12 <= len(new_password.encode('utf-8')) <= 72:
-        return render_template('confirm_password.html', error='Use a password between 12 and 72 bytes')
+        return render_template('confirm_password.html', error='Use a password between 12 and 72 bytes'), 400
     if new_password != confirm_password:
-        return render_template('confirm_password.html', error='New passwords do not match')
+        return render_template('confirm_password.html', error='New passwords do not match'), 400
+    if new_password == old_password:
+        return render_template('confirm_password.html', error='Choose a password that differs from your current one'), 400
     try:
         response = supabase.table('users').select('password').eq('id', user_id).limit(1).execute()
         user = response.data[0] if response.data else None
-        if not user or not bcrypt.checkpw(old_password.encode('utf-8'), user['password'].encode('utf-8')):
-            return render_template('confirm_password.html', error='Current password is incorrect')
+        if not user:
+            session.clear()
+            return redirect(url_for('login'))
+        try:
+            current_valid = bcrypt.checkpw(old_password.encode('utf-8'), user['password'].encode('utf-8'))
+        except ValueError:
+            current_valid = False
+        if not current_valid:
+            return render_template('confirm_password.html', error='Current password is incorrect'), 400
         hashed = bcrypt.hashpw(new_password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
         supabase.table('users').update({'password': hashed}).eq('id', user_id).execute()
         session.clear()
-        return redirect(url_for('login'))
+        return redirect(url_for('login', changed=1))
     except Exception:
         app.logger.exception('Password update failed')
-        return render_template('confirm_password.html', error='Unable to update password right now')
+        return render_template('confirm_password.html', error='Unable to update password right now'), 503
 
 @app.route('/change_password')
 def change_password():
@@ -563,18 +753,23 @@ def attendance():
             .eq('student_id', student_id)\
             .execute()
         
-        # Process attendance data
-        attendance_data = {}
+        # Sum every attendance row per section so repeated records stay accurate.
+        totals = {}
         for record in attendance_response.data:
-            section = record['section']
-            if section not in attendance_data:
-                attendance_data[section] = {
-                    'attended': record['attended_classes'],
-                    'total': record['total_classes'],
-                    'percentage': round((record['attended_classes'] / record['total_classes'] * 100) if record['total_classes'] > 0 else 0, 2)
-                }
+            section = record.get('section') or 'Unassigned'
+            bucket = totals.setdefault(section, {'attended': 0, 'total': 0})
+            bucket['attended'] += int(record.get('attended_classes') or 0)
+            bucket['total'] += int(record.get('total_classes') or 0)
+        attendance_data = {
+            section: {
+                'attended': values['attended'],
+                'total': values['total'],
+                'percentage': round((values['attended'] / values['total'] * 100) if values['total'] > 0 else 0, 2),
+            }
+            for section, values in totals.items() if values['total'] > 0
+        }
 
-        return render_template('student attendance.html', 
+        return render_template('student attendance.html',
                             student=student,
                             attendance=attendance_data)
     except Exception as e:
@@ -700,62 +895,101 @@ def delete_timetable_entry(entry_id):
         app.logger.exception('Faculty timetable entry could not be deleted')
         return redirect(url_for('timetable_faculty'))
 
+ASSIGNMENT_FIELDS = ('subject', 'year', 'branch', 'description', 'deadline')
+
+
+def _validate_assignment_form(form, faculty_id):
+    values = {field: (form.get(field) or '').strip() for field in ASSIGNMENT_FIELDS}
+    missing = [field for field in ASSIGNMENT_FIELDS if not values[field]]
+    if missing:
+        raise ValueError(f'Missing required fields: {", ".join(missing)}')
+    if len(values['subject']) > 120 or len(values['description']) > 5000 or len(values['branch']) > 80:
+        raise ValueError('One or more assignment fields are too long')
+    if values['year'] not in {str(number) for number in range(1, 9)}:
+        raise ValueError('Choose a semester between 1 and 8')
+    if not values['deadline'] or len(values['deadline']) > 40:
+        raise ValueError('Enter a valid deadline')
+    deadline_clean = values['deadline'].replace('T', ' ')
+    try:
+        dt.strptime(deadline_clean[:16], '%Y-%m-%d %H:%M')
+    except ValueError:
+        raise ValueError('Enter a valid deadline')
+    values['deadline'] = deadline_clean
+    faculty_profile = supabase.table('users').select('branch').eq('id', faculty_id).limit(1).execute()
+    if faculty_profile.data and faculty_profile.data[0].get('branch') and faculty_profile.data[0]['branch'].casefold() != values['branch'].casefold():
+        raise PermissionError('Assignments can only be created for your department')
+    return values
+
+
 @app.route('/faculty/assignments', methods=['GET', 'POST'])
 def faculty_assignments():
     if request.method == 'POST':
+        faculty_id = session.get('faculty_id')
+        if _rate_limited('assignment_create', 30, 60):
+            return jsonify({'error': 'Too many requests. Wait a moment and try again.'}), 429
         try:
-            # Get form data
-            subject = request.form.get('subject')
-            year = request.form.get('year')
-            branch = request.form.get('branch')
-            description = request.form.get('description')
-            deadline = request.form.get('deadline')
-            faculty_id = session.get('faculty_id')
-
-            if not all([subject, year, branch, description, deadline, faculty_id]):
-                missing_fields = []
-                if not subject: missing_fields.append('subject')
-                if not year: missing_fields.append('year')
-                if not branch: missing_fields.append('branch')
-                if not description: missing_fields.append('description')
-                if not deadline: missing_fields.append('deadline')
-                if not faculty_id: missing_fields.append('faculty_id')
-                return jsonify({'error': f'Missing required fields: {", ".join(missing_fields)}'}), 400
-
-            if len(subject) > 120 or len(description) > 5000 or len(branch) > 80 or len(year) > 16:
-                return jsonify({'error': 'One or more assignment fields are too long'}), 400
-            faculty_profile = supabase.table('users').select('branch').eq('id', faculty_id).limit(1).execute()
-            if faculty_profile.data and faculty_profile.data[0].get('branch') and faculty_profile.data[0]['branch'].casefold() != branch.casefold():
-                return jsonify({'error': 'Assignments can only be created for your department'}), 403
-
-            # Insert into assessments table
-            assessment_data = {
+            values = _validate_assignment_form(request.form, faculty_id)
+        except PermissionError as exc:
+            return jsonify({'error': str(exc)}), 403
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
+        try:
+            response = supabase.table('assessments').insert({
                 'faculty_id': faculty_id,
-                'subject': subject,
-                'year': year,
-                'branch': branch,
-                'description': description,
-                'deadline': deadline,
+                **values,
                 'created_at': 'now()'
-            }
-            
-            
-            response = supabase.table('assessments').insert(assessment_data).execute()
-            
-            
-            if response.data:
-                return jsonify({
-                    'message': 'Assignment created successfully',
-                    'assessment_id': response.data[0]['id']
-                })
-            
-            return jsonify({'error': 'Failed to create assignment - no data returned from database'}), 500
+            }).execute()
+        except Exception:
+            app.logger.exception('Assignment could not be saved')
+            return jsonify({'error': 'The assignment could not be saved. Try again shortly.'}), 503
+        if response.data:
+            return jsonify({'message': 'Assignment created successfully', 'assessment_id': response.data[0]['id']})
+        return jsonify({'error': 'The assignment could not be saved'}), 500
 
-        except Exception as e:
-            app.logger.exception('Request processing failed')
-            return jsonify({'error': f'Failed to create assignment: {str(e)}'}), 500
+    faculty_branch = ''
+    try:
+        profile = supabase.table('users').select('branch').eq('id', session.get('faculty_id')).limit(1).execute().data
+        if profile:
+            faculty_branch = profile[0].get('branch') or ''
+    except Exception:
+        app.logger.exception('Faculty branch could not be loaded')
+    return render_template('faculty assignments.html', faculty_branch=faculty_branch)
 
-    return render_template('faculty assignments.html')
+
+@app.route('/faculty/assignments/<int:assignment_id>', methods=['PUT'])
+def update_faculty_assignment(assignment_id):
+    faculty_id = session.get('faculty_id')
+    owned = supabase.table('assessments').select('id').eq('id', assignment_id).eq('faculty_id', faculty_id).limit(1).execute()
+    if not owned.data:
+        return jsonify({'error': 'Assignment not found'}), 404
+    try:
+        values = _validate_assignment_form(request.form, faculty_id)
+    except PermissionError as exc:
+        return jsonify({'error': str(exc)}), 403
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    try:
+        supabase.table('assessments').update(values).eq('id', assignment_id).eq('faculty_id', faculty_id).execute()
+    except Exception:
+        app.logger.exception('Assignment could not be updated')
+        return jsonify({'error': 'The assignment could not be updated. Try again shortly.'}), 503
+    return jsonify({'message': 'Assignment updated successfully'})
+
+
+@app.route('/faculty/assignments/<int:assignment_id>', methods=['DELETE'])
+def delete_faculty_assignment(assignment_id):
+    faculty_id = session.get('faculty_id')
+    owned = supabase.table('assessments').select('id').eq('id', assignment_id).eq('faculty_id', faculty_id).limit(1).execute()
+    if not owned.data:
+        return jsonify({'error': 'Assignment not found'}), 404
+    try:
+        supabase.table('assignment_submissions').delete().eq('assessment_id', assignment_id).execute()
+        supabase.table('assessment_links').delete().eq('assessment_id', assignment_id).execute()
+        supabase.table('assessments').delete().eq('id', assignment_id).eq('faculty_id', faculty_id).execute()
+    except Exception:
+        app.logger.exception('Assignment could not be deleted')
+        return jsonify({'error': 'The assignment could not be deleted. Try again shortly.'}), 503
+    return jsonify({'message': 'Assignment deleted successfully'})
 
 @app.route('/myverse')
 def myverse():
@@ -848,8 +1082,9 @@ def faculty_admin():
     try:
         # Fetch all faculty members
         faculty_response = supabase.table('users')\
-            .select('id, name, email, subject, branch, created_at')\
+            .select('id, name, email, subject, branch, roll_number, created_at')\
             .eq('role', 'faculty')\
+            .order('name')\
             .execute()
         
         faculty = faculty_response.data if faculty_response.data else []
@@ -883,6 +1118,7 @@ def students_admin():
         students_response = supabase.table('users')\
             .select('id, name, email, roll_number, branch, section, semester, created_at')\
             .eq('role', 'student')\
+            .order('name')\
             .execute()
         
         students = students_response.data if students_response.data else []
@@ -892,14 +1128,20 @@ def students_admin():
             .select('student_id, attended_classes, total_classes')\
             .execute()
         
-        # Create a map of student to their attendance
-        student_attendance = {}
+        # Sum attendance rows per student.
+        attendance_totals = {}
         for record in attendance_response.data:
-            student_attendance[record['student_id']] = {
-                'attended': record['attended_classes'],
-                'total': record['total_classes'],
-                'percentage': round((record['attended_classes'] / record['total_classes'] * 100) if record['total_classes'] > 0 else 0, 2)
+            bucket = attendance_totals.setdefault(record['student_id'], {'attended': 0, 'total': 0})
+            bucket['attended'] += int(record.get('attended_classes') or 0)
+            bucket['total'] += int(record.get('total_classes') or 0)
+        student_attendance = {
+            student_id: {
+                'attended': values['attended'],
+                'total': values['total'],
+                'percentage': round((values['attended'] / values['total'] * 100) if values['total'] > 0 else 0, 2),
             }
+            for student_id, values in attendance_totals.items()
+        }
         
         # Add attendance to student data
         for student in students:
@@ -925,8 +1167,8 @@ def dashboard_admin():
         
         # Fetch attendance data
         attendance_response = supabase.table('attendance').select('attended_classes, total_classes').execute()
-        total_attended = sum(record['attended_classes'] for record in attendance_response.data)
-        total_classes = sum(record['total_classes'] for record in attendance_response.data)
+        total_attended = sum(int(record.get('attended_classes') or 0) for record in attendance_response.data)
+        total_classes = sum(int(record.get('total_classes') or 0) for record in attendance_response.data)
         avg_attendance = round((total_attended / total_classes * 100) if total_classes > 0 else 0, 2)
         
         # Fetch recent activities
@@ -939,7 +1181,7 @@ def dashboard_admin():
                 'type': 'assignment',
                 'title': assignment['subject'],
                 'description': assignment['description'],
-                'date': assignment['created_at']
+                'date': assignment.get('created_at') or ''
             })
         
         for assessment in coding_assessments_response.data:
@@ -947,11 +1189,11 @@ def dashboard_admin():
                 'type': 'coding_assessment',
                 'title': assessment['title'],
                 'description': assessment['description'],
-                'date': assessment['created_at']
+                'date': assessment.get('created_at') or ''
             })
         
         # Sort activities by date
-        recent_activities.sort(key=lambda x: x['date'], reverse=True)
+        recent_activities.sort(key=lambda x: x.get('date') or '', reverse=True)
         
         return render_template('admin_dashboard_redesign.html',
             stats={
@@ -1010,6 +1252,8 @@ def faculty_coding_assessment():
         return redirect(url_for('login'))
 
     if request.method == 'POST':
+        if _rate_limited('coding_assessment_create', 30, 60):
+            return render_template('faculty_coding_assesment.html', error='Too many requests. Wait a moment and try again.'), 429
         try:
             # Get form data
             title = request.form.get('title')
@@ -1074,9 +1318,11 @@ def faculty_coding_assessment():
 
             return render_template('faculty_coding_assesment.html', error='Failed to create assessment')
 
-        except Exception as e:
-            app.logger.exception('Request processing failed')
-            return render_template('faculty_coding_assesment.html', error='Please fill all required fields correctly')
+        except ValueError as exc:
+            return render_template('faculty_coding_assesment.html', error=str(exc)), 400
+        except Exception:
+            app.logger.exception('Coding assessment could not be saved')
+            return render_template('faculty_coding_assesment.html', error='The assessment could not be saved. Try again shortly.'), 503
 
     return render_template('faculty_coding_assesment.html')
 @app.route('/student_coding_assesment')
@@ -1100,26 +1346,30 @@ def student_coding_assesment():
             
         assessments = assessments_response.data if assessments_response.data else []
 
-        return render_template('student_coding_assesment.html', 
+        solved_ids = set()
+        try:
+            solved_rows = supabase.table('assessment_solutions').select('assessment_id').eq('user_id', user_id).execute().data or []
+            solved_ids = {row.get('assessment_id') for row in solved_rows}
+        except Exception:
+            app.logger.exception('Could not load solved assessments')
+        for assessment in assessments:
+            assessment['solved'] = assessment.get('id') in solved_ids
+
+        completed = sum(1 for assessment in assessments if assessment.get('solved'))
+        return render_template('student_coding_assesment.html',
                             assessments=assessments,
                             stats={
                                 'total': len(assessments),
-                                'completed': 0,
-                                'attempts': 0,
-                                'time_spent': 0
+                                'completed': completed,
+                                'points': sum(int(assessment.get('points') or 0) for assessment in assessments if assessment.get('solved')),
                             })
-                            
-    except Exception as e:
-        app.logger.exception('Request processing failed')
-        return render_template('student_coding_assesment.html', 
+
+    except Exception:
+        app.logger.exception('Could not load coding assessments')
+        return render_template('student_coding_assesment.html',
                             error='Failed to load assessments',
                             assessments=[],
-                            stats={
-                                'total': 0,
-                                'completed': 0,
-                                'attempts': 0,
-                                'time_spent': 0
-                            })
+                            stats={'total': 0, 'completed': 0, 'points': 0})
     
 @app.route('/submit_assessment', methods=['POST'])
 def submit_assessment():
@@ -1271,9 +1521,10 @@ def get_students():
         response = supabase.table('users').select('id', 'name', 'roll_number', 'section').eq('role', 'student').eq('section', section).order('name').limit(500).execute()
         students = []
         for student in response.data:
-            record = supabase.table('attendance').select('total_classes', 'attended_classes').eq('student_id', student['id']).eq('section', section).limit(1).execute()
-            attendance = record.data[0] if record.data else {'attended_classes': 0, 'total_classes': 0}
-            students.append({'id': student['id'], 'name': student['name'], 'roll_number': student['roll_number'], 'attendance': f"{attendance['attended_classes']}/{attendance['total_classes']}"})
+            records = supabase.table('attendance').select('total_classes', 'attended_classes').eq('student_id', student['id']).eq('section', section).execute().data or []
+            attended = sum(int(row.get('attended_classes') or 0) for row in records)
+            total = sum(int(row.get('total_classes') or 0) for row in records)
+            students.append({'id': student['id'], 'name': student['name'], 'roll_number': student['roll_number'], 'attendance': f"{attended}/{total}"})
         return jsonify(students)
     except Exception:
         app.logger.exception('Could not fetch section roster')
@@ -1475,31 +1726,14 @@ def join_code_room(room_id):
             if not participant_response.data:
                 return jsonify({'error': 'Failed to add participant'}), 500
         
-        # Get room details and participants
-        room = room_response.data[0]
-        participants_response = supabase.table('code_room_participants')\
-            .select('*, user:users(name)')\
-            .eq('room_id', room_id)\
-            .execute()
-            
-        participants = participants_response.data if participants_response.data else []
-        
-        # Get messages for the room
-        messages_response = supabase.table('code_room_messages')\
-            .select('*, user:users(name)')\
-            .eq('room_id', room_id)\
-            .order('created_at', desc=True)\
-            .execute()
-            
-        messages = messages_response.data if messages_response.data else []
-        
-        return render_template('code_room_page.html', 
-                             room=room, 
-                             participants=participants,
-                             messages=messages)
-    except Exception as e:
-        app.logger.exception('Request processing failed')
-        return jsonify({'error': f'Failed to join code room: {str(e)}'}), 500
+        return jsonify({
+            'message': 'Joined code room',
+            'room_id': room_id,
+            'redirect': url_for('code_room_page', room_id=room_id),
+        })
+    except Exception:
+        app.logger.exception('Code room could not be joined')
+        return jsonify({'error': 'Failed to join code room'}), 500
 
 @app.route('/update_code/<room_id>', methods=['POST'])
 def update_code(room_id):
@@ -1548,7 +1782,11 @@ def leave_code_room(room_id):
         user_id = session.get('user_id')
         if not user_id:
             return jsonify({'error': 'Unauthorized'}), 401
-            
+        try:
+            room_id = int(room_id)
+        except (TypeError, ValueError):
+            return jsonify({'error': 'Invalid room ID'}), 400
+
         # Remove user from participants
         supabase.table('code_room_participants')\
             .delete()\
@@ -1598,35 +1836,36 @@ def get_room_messages(room_id):
         messages = messages_response.data or []
         
         # Fetch sender details for each message
-        sender_ids = list(set(msg['sender_id'] for msg in messages))
-        users_response = supabase.table('users').select('id', 'name', 'role').in_('id', sender_ids).execute()
-        
-        # Create a lookup dictionary for user details
-        users_lookup = {user['id']: user for user in users_response.data}
-        
-        # Enrich messages with sender information
+        sender_ids = list({msg.get('sender_id') for msg in messages if msg.get('sender_id') is not None})
+        users_lookup = {}
+        if sender_ids:
+            users_response = supabase.table('users').select('id', 'name', 'role').in_('id', sender_ids).execute()
+            users_lookup = {user['id']: user for user in users_response.data}
+
+        messages.sort(key=lambda msg: (msg.get('created_at') or '', msg.get('id') or 0))
         enriched_messages = []
         for msg in messages:
-            sender = users_lookup.get(msg['sender_id'], {'name': 'Unknown', 'role': 'Unknown'})
-            enriched_msg = {
+            sender = users_lookup.get(msg.get('sender_id'), {'name': 'Unknown', 'role': 'Unknown'})
+            enriched_messages.append({
                 **msg,
-                'sender_name': sender['name'],
-                'sender_role': sender['role']
-            }
-            enriched_messages.append(enriched_msg)
-        
+                'sender_name': sender.get('name') or 'Unknown',
+                'sender_role': sender.get('role') or 'Unknown',
+            })
+
         return jsonify({
             'messages': enriched_messages
         })
 
-    except Exception as e:
-        app.logger.exception('Request processing failed')
+    except Exception:
+        app.logger.exception('Code room messages could not be loaded')
         return jsonify({'error': 'Failed to fetch messages'}), 500
 
 @app.route('/send_code_room_message/<room_id>', methods=['POST'])
 def send_code_room_message(room_id):
     if 'user_id' not in session:
         return jsonify({'error': 'Unauthorized'}), 401
+    if _rate_limited('room_message', 60, 60):
+        return jsonify({'error': 'Too many messages. Wait a moment and try again.'}), 429
 
     try:
         data = request.get_json(silent=True)
@@ -1684,55 +1923,51 @@ def code_room_page(room_id):
         user_id = session.get('user_id')
         if not user_id:
             return redirect(url_for('login'))
-            
-        # Convert room_id to integer
         try:
             room_id = int(room_id)
-        except ValueError:
+        except (TypeError, ValueError):
             return redirect(url_for('code_room'))
-            
-        # Get room details
+
         room_response = supabase.table('code_rooms')\
             .select('*')\
             .eq('id', room_id)\
             .eq('is_active', True)\
             .execute()
-            
         if not room_response.data:
             return redirect(url_for('code_room'))
-            
         room = room_response.data[0]
-        
-        # Get participants
+
+        # Opening the room makes the signed-in user a participant.
+        existing = supabase.table('code_room_participants').select('id').eq('room_id', room_id).eq('user_id', user_id).limit(1).execute()
+        if not existing.data:
+            supabase.table('code_room_participants').insert({'room_id': room_id, 'user_id': user_id, 'is_online': True}).execute()
+
         participants_response = supabase.table('code_room_participants')\
             .select('*, user:users(name)')\
             .eq('room_id', room_id)\
             .execute()
-            
         participants = participants_response.data if participants_response.data else []
-        
-        # Get messages for the room
+        for participant in participants:
+            nested = participant.get('user') or {}
+            participant['name'] = nested.get('name') or 'Student'
+
         messages_response = supabase.table('code_room_messages')\
             .select('*, user:users(name)')\
             .eq('room_id', room_id)\
-            .order('created_at', desc=True)\
+            .order('created_at', desc=False)\
             .execute()
-            
-        # Sort messages by created_at
-        if messages_response.data and 'created_at' in messages_response.data[0]:
-            messages_response.data.sort(key=lambda x: x.get('created_at', ''), reverse=True)
-        elif messages_response.data and 'id' in messages_response.data[0]:
-            # Fallback to sorting by ID if no created_at
-            messages_response.data.sort(key=lambda x: x.get('id', 0), reverse=True)
-        
         messages = messages_response.data if messages_response.data else []
-        
-        return render_template('code_room_page.html', 
-                             room=room, 
+        for message in messages:
+            nested = message.get('user') or {}
+            message['name'] = nested.get('name') or 'Unknown'
+        messages.sort(key=lambda item: (item.get('created_at') or '', item.get('id') or 0))
+
+        return render_template('code_room_page.html',
+                             room=room,
                              participants=participants,
                              messages=messages)
-    except Exception as e:
-        app.logger.exception('Request processing failed')
+    except Exception:
+        app.logger.exception('Code room could not be loaded')
         return redirect(url_for('code_room'))
 
 @app.route('/create_assessments_table')
@@ -1742,81 +1977,93 @@ def create_assessments_table():
         return jsonify({"message": "Tables already ensured in SQLite"})
     except Exception as e:
         app.logger.exception('Request processing failed')
-        return jsonify({"error": f"Failed to create tables: {str(e)}"}), 500
+        return jsonify({"error": "Failed to create tables"}), 500
 
 @app.route('/student/assignments')
 def student_assignments():
     try:
-        student = supabase.table('users').select('branch', 'semester').eq('id', session['user_id']).limit(1).execute().data
+        student = supabase.table('users').select('branch', 'semester', 'roll_number').eq('id', session['user_id']).limit(1).execute().data
         if not student:
             return render_template('student assignment.html', assignments=[], error='Student account not found')
         cohort = student[0]
         response = supabase.table('assessments').select('*').eq('branch', cohort.get('branch')).eq('year', cohort.get('semester')).order('deadline').limit(200).execute()
         assignments = response.data if response.data else []
-        
-        return render_template('student assignment.html', assignments=assignments)
-    except Exception as e:
+
+        # Show which assignments the student has already submitted.
+        submission_by_assessment = {}
+        roll_number = cohort.get('roll_number')
+        if roll_number and assignments:
+            try:
+                submitted = supabase.table('assignment_submissions').select('assessment_id', 'link', 'comments', 'created_at').eq('roll_number', roll_number).execute().data or []
+                for item in sorted(submitted, key=lambda row: row.get('created_at') or ''):
+                    submission_by_assessment[item['assessment_id']] = item
+            except Exception:
+                app.logger.exception('Could not load submission status')
+        for assignment in assignments:
+            assignment['submission'] = submission_by_assessment.get(assignment['id'])
+
+        return render_template('student assignment.html', assignments=assignments, cohort=cohort)
+    except Exception:
         app.logger.exception('Request processing failed')
-        return render_template('student assignment.html', error='Failed to load assignments')
+        return render_template('student assignment.html', error='Failed to load assignments', assignments=[])
 
 @app.route('/submit_assignment', methods=['POST'])
 def submit_assignment():
+    if _rate_limited('assignment_submit', 20, 60):
+        return jsonify({'error': 'Too many submissions. Wait a moment and try again.'}), 429
     try:
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return jsonify({'error': 'Expected a JSON object'}), 400
         assignment_id = data.get('assignment_id')
-        link = data.get('drive_link')  # Changed from 'link' to 'drive_link'
+        link = data.get('drive_link')
+        comments = data.get('comments', '')
         user_id = session.get('user_id')
 
+        if not assignment_id or not link:
+            return jsonify({'error': 'Choose an assignment and enter your submission link'}), 400
+        if not isinstance(link, str) or len(link.strip()) > 2000 or not link.strip().startswith(('https://', 'http://')):
+            return jsonify({'error': 'Enter a valid http(s) submission link'}), 400
+        if comments is None:
+            comments = ''
+        if not isinstance(comments, str) or len(comments) > 1000:
+            return jsonify({'error': 'Comments must be 1,000 characters or fewer'}), 400
+        try:
+            assignment_id = int(assignment_id)
+        except (TypeError, ValueError):
+            return jsonify({'error': 'Invalid assignment'}), 400
 
-        # Check if any required field is missing
-        missing_fields = []
-        if not assignment_id:
-            missing_fields.append('assignment_id')
-        if not link:
-            missing_fields.append('drive_link')
-        if not user_id:
-            missing_fields.append('user_id')
-
-        if missing_fields:
-            return jsonify({
-                'error': 'Missing required fields',
-                'missing_fields': missing_fields
-            }), 400
-
-        assignment = supabase.table('assessments').select('id').eq('id', assignment_id).limit(1).execute()
+        assignment = supabase.table('assessments').select('id', 'branch', 'year').eq('id', assignment_id).limit(1).execute()
         if not assignment.data:
             return jsonify({'error': 'Assignment not found'}), 404
-        if not isinstance(link, str) or len(link) > 2000 or not link.startswith(('https://', 'http://')):
-            return jsonify({'error': 'Enter a valid http(s) submission link'}), 400
-
-        # Get user details from users table
-        user_response = supabase.table('users').select('name, roll_number').eq('id', user_id).execute()
+        target = assignment.data[0]
+        user_response = supabase.table('users').select('name', 'roll_number', 'branch', 'semester').eq('id', user_id).limit(1).execute()
         if not user_response.data:
             return jsonify({'error': 'User not found'}), 404
-
         user_data = user_response.data[0]
+        if target.get('branch') and user_data.get('branch') and target['branch'].casefold() != user_data['branch'].casefold():
+            return jsonify({'error': 'This assignment is for another department'}), 403
+        if target.get('year') and user_data.get('semester') and str(target['year']) != str(user_data['semester']):
+            return jsonify({'error': 'This assignment is for another semester'}), 403
 
-        # Insert submission into database
         submission_data = {
             'assessment_id': assignment_id,
             'name': user_data['name'],
             'roll_number': user_data['roll_number'],
-            'link': link
+            'link': link.strip(),
+            'comments': comments.strip(),
+            'created_at': dt.now(timezone.utc).isoformat(),
         }
-
         response = supabase.table('assignment_submissions').insert(submission_data).execute()
-        
+
         if response.data:
             return jsonify({
                 'message': 'Assignment submitted successfully',
                 'submission_id': response.data[0]['id']
             })
-        
-        return jsonify({'error': 'Failed to submit assignment - no data returned from database'}), 500
+        return jsonify({'error': 'The submission could not be saved'}), 500
 
-    except Exception as e:
+    except Exception:
         app.logger.exception('Assignment submission failed')
         return jsonify({'error': 'Failed to submit assignment'}), 500
 
@@ -1857,17 +2104,30 @@ def add_assessment_link():
         app.logger.exception('Request processing failed')
         return jsonify({'error': 'An error occurred while adding the link'}), 500
 
-@app.route('/get_assessment_links/<assessment_id>')
+@app.route('/get_assessment_links/<int:assessment_id>')
 def get_assessment_links(assessment_id):
     try:
+        assignment = supabase.table('assessments').select('branch', 'year', 'faculty_id').eq('id', assessment_id).limit(1).execute()
+        if not assignment.data:
+            return jsonify({'error': 'Assignment not found'}), 404
+        record = assignment.data[0]
+        if session.get('role') == 'student':
+            student = supabase.table('users').select('branch', 'semester').eq('id', session.get('user_id')).limit(1).execute().data
+            if not student:
+                return jsonify({'error': 'Student account not found'}), 404
+            if record.get('branch') and (student[0].get('branch') or '').casefold() != (record.get('branch') or '').casefold():
+                return jsonify({'error': 'This assignment is for another department'}), 403
+            if record.get('year') and str(student[0].get('semester')) != str(record.get('year')):
+                return jsonify({'error': 'This assignment is for another semester'}), 403
+        elif session.get('role') == 'faculty' and str(record.get('faculty_id')) != str(session.get('faculty_id')):
+            return jsonify({'error': 'You do not own this assignment'}), 403
         response = supabase.table('assessment_links')\
             .select('*')\
             .eq('assessment_id', assessment_id)\
             .execute()
-        
         links = response.data if response.data else []
         return jsonify(links)
-    except Exception as e:
+    except Exception:
         app.logger.exception('Request processing failed')
         return jsonify({'error': 'Failed to fetch links'}), 500
 
@@ -1878,28 +2138,35 @@ def create_assignment_submissions_table():
         return jsonify({"message": "Assignment submissions table already ensured in SQLite"})
     except Exception as e:
         app.logger.exception('Request processing failed')
-        return jsonify({"error": f"Failed to create table: {str(e)}"}), 500
+        return jsonify({"error": "Failed to create table"}), 500
 
-@app.route('/get_assignment_submissions/<assignment_id>')
+@app.route('/get_assignment_submissions/<int:assignment_id>')
 def get_assignment_submissions(assignment_id):
     try:
-        assignment = supabase.table('assessments').select('id').eq('id', assignment_id).limit(1).execute()
+        assignment = supabase.table('assessments').select('id', 'faculty_id', 'branch', 'year').eq('id', assignment_id).limit(1).execute()
         if not assignment.data:
             return jsonify({'error': 'Assignment not found'}), 404
-        if session.get('role') == 'faculty' and not supabase.table('assessments').select('id').eq('id', assignment_id).eq('faculty_id', session.get('faculty_id')).limit(1).execute().data:
+        record = assignment.data[0]
+        if session.get('role') == 'faculty' and str(record.get('faculty_id')) != str(session.get('faculty_id')):
             return jsonify({'error': 'You do not own this assignment'}), 403
-        # Fetch submissions for the given assignment
         response = supabase.table('assignment_submissions')\
             .select('*')\
             .eq('assessment_id', assignment_id)\
+            .order('created_at', desc=True)\
             .execute()
-        
         submissions = response.data if response.data else []
-        
-        return jsonify({
-            'submissions': submissions
-        })
-    except Exception as e:
+        cohort_total = 0
+        try:
+            cohort = supabase.table('users').select('id', 'branch', 'semester').eq('role', 'student').execute().data or []
+            cohort_total = sum(
+                1 for student in cohort
+                if (not record.get('branch') or (student.get('branch') or '').casefold() == (record.get('branch') or '').casefold())
+                and (not record.get('year') or str(student.get('semester')) == str(record.get('year')))
+            )
+        except Exception:
+            app.logger.exception('Could not count the assignment cohort')
+        return jsonify({'submissions': submissions, 'cohort_total': cohort_total})
+    except Exception:
         app.logger.exception('Request processing failed')
         return jsonify({'error': 'Failed to fetch submissions'}), 500
 
@@ -1956,7 +2223,7 @@ def add_faculty():
         # Check if email already exists
         existing_user = supabase.table('users').select('id').eq('email', data['email']).execute()
         if existing_user.data:
-            return jsonify({'success': False, 'message': 'Email already exists'}), 400
+            return jsonify({'success': False, 'message': 'Email already exists'}), 409
 
         # Hash the password
         hashed_password = bcrypt.hashpw(data['password'].encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
@@ -1973,22 +2240,26 @@ def add_faculty():
         }
 
         # Insert faculty into users table
-        response = supabase.table('users').insert(faculty_data).execute()
-        
+        try:
+            response = supabase.table('users').insert(faculty_data).execute()
+        except Exception as exc:
+            if 'duplicate' in str(exc).lower() or 'unique' in str(exc).lower():
+                return jsonify({'success': False, 'message': 'Email already exists'}), 409
+            raise
+
         if not response.data:
             return jsonify({'success': False, 'message': 'Failed to add faculty'}), 500
 
         # Add faculty sections
         faculty_id = response.data[0]['id']
         for section in sections:
-            section_data = {
+            supabase.table('faculty_sections').insert({
                 'faculty_id': faculty_id,
                 'section': section
-            }
-            supabase.table('faculty_sections').insert(section_data).execute()
+            }).execute()
 
         return jsonify({'success': True, 'message': 'Faculty added successfully'})
-    except Exception as e:
+    except Exception:
         app.logger.exception('Unable to add faculty')
         return jsonify({'success': False, 'message': 'Failed to add faculty'}), 500
 
@@ -2019,7 +2290,7 @@ def add_student():
         # Check if email already exists
         existing_user = supabase.table('users').select('id').eq('email', data['email']).execute()
         if existing_user.data:
-            return jsonify({'success': False, 'message': 'Email already exists'}), 400
+            return jsonify({'success': False, 'message': 'Email already exists'}), 409
 
         # Hash the password
         hashed_password = bcrypt.hashpw(data['password'].encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
@@ -2037,22 +2308,26 @@ def add_student():
         }
 
         # Insert student into users table
-        response = supabase.table('users').insert(student_data).execute()
-        
+        try:
+            response = supabase.table('users').insert(student_data).execute()
+        except Exception as exc:
+            if 'duplicate' in str(exc).lower() or 'unique' in str(exc).lower():
+                return jsonify({'success': False, 'message': 'Email already exists'}), 409
+            raise
+
         if not response.data:
             return jsonify({'success': False, 'message': 'Failed to add student'}), 500
 
         # Initialize attendance record
-        attendance_data = {
+        supabase.table('attendance').insert({
             'student_id': response.data[0]['id'],
             'section': data['section'],
             'attended_classes': 0,
             'total_classes': 0
-        }
-        supabase.table('attendance').insert(attendance_data).execute()
+        }).execute()
 
         return jsonify({'success': True, 'message': 'Student added successfully'})
-    except Exception as e:
+    except Exception:
         app.logger.exception('Unable to add student')
         return jsonify({'success': False, 'message': 'Failed to add student'}), 500
 
@@ -2063,14 +2338,21 @@ def edit_student(student_id):
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return jsonify({'success': False, 'message': 'Expected a JSON object'}), 400
-        # Validate required fields
         required_fields = ['name', 'email', 'roll_number', 'branch', 'section', 'semester']
         for field in required_fields:
-            if not data.get(field):
+            value = data.get(field)
+            if not isinstance(value, str) or not value.strip():
                 return jsonify({'success': False, 'message': f'Missing required field: {field}'}), 400
+            if len(value.strip()) > 500:
+                return jsonify({'success': False, 'message': f'Field is too long: {field}'}), 400
+            data[field] = value.strip()
+        if data['semester'] not in {str(number) for number in range(1, 9)}:
+            return jsonify({'success': False, 'message': 'Semester must be between 1 and 8'}), 400
 
         # Check if email already exists for another student
-        data['email'] = data['email'].strip().casefold()
+        data['email'] = data['email'].casefold()
+        if '@' not in data['email'] or '.' not in data['email'].rsplit('@', 1)[-1] or len(data['email']) > 254:
+            return jsonify({'success': False, 'message': 'Enter a valid email address'}), 400
         existing_user = supabase.table('users')\
             .select('id')\
             .eq('email', data['email'])\
@@ -2103,56 +2385,147 @@ def edit_student(student_id):
             return jsonify({'success': False, 'message': 'Failed to update student'}), 500
 
         return jsonify({'success': True, 'message': 'Student updated successfully'})
-    except Exception as e:
-        app.logger.exception('Request processing failed')
+    except Exception:
+        app.logger.exception('Student update failed')
         return jsonify({'success': False, 'message': 'Failed to update student'}), 500
+
+def _delete_user_account(user_id, role):
+    """Remove an account and its dependent rows. Returns False when not found."""
+    if USING_SUPABASE:
+        result = supabase.table('users').select('id', 'roll_number').eq('id', user_id).eq('role', role).limit(1).execute()
+        user = result.data[0] if result.data else None
+        if not user:
+            return False
+        if role == 'faculty':
+            owned = supabase.table('assessments').select('id').eq('faculty_id', user_id).execute().data or []
+            for item in owned:
+                supabase.table('assignment_submissions').delete().eq('assessment_id', item['id']).execute()
+                supabase.table('assessment_links').delete().eq('assessment_id', item['id']).execute()
+            supabase.table('assessments').delete().eq('faculty_id', user_id).execute()
+            tests = supabase.table('coding_assessments').select('id').eq('faculty_id', user_id).execute().data or []
+            for item in tests:
+                supabase.table('assessment_test_cases').delete().eq('assessment_id', item['id']).execute()
+            supabase.table('coding_assessments').delete().eq('faculty_id', user_id).execute()
+            supabase.table('timetable_entries').delete().eq('faculty_id', user_id).execute()
+            supabase.table('faculty_sections').delete().eq('faculty_id', user_id).execute()
+            supabase.table('attendance_records').delete().eq('faculty_id', user_id).execute()
+            supabase.table('courses').update({'faculty_id': None}).eq('faculty_id', user_id).execute()
+        else:
+            supabase.table('attendance_records').delete().eq('student_id', user_id).execute()
+            supabase.table('attendance').delete().eq('student_id', user_id).execute()
+            supabase.table('problem_solutions').delete().eq('user_id', user_id).execute()
+            supabase.table('assessment_solutions').delete().eq('user_id', user_id).execute()
+            supabase.table('assignment_submissions').delete().eq('roll_number', user['roll_number']).execute()
+        supabase.table('chat_rooms').delete().or_(f'user1_id = {user_id}', f'user2_id = {user_id}').execute()
+        supabase.table('code_rooms').delete().eq('created_by', user_id).execute()
+        supabase.table('code_room_messages').delete().eq('user_id', user_id).execute()
+        supabase.table('code_room_messages').delete().eq('sender_id', user_id).execute()
+        supabase.table('users').delete().eq('id', user_id).eq('role', role).execute()
+        return True
+
+    conn = _get_connection()
+    try:
+        user = conn.execute('SELECT id, roll_number FROM users WHERE id = ? AND role = ?', (user_id, role)).fetchone()
+        if not user:
+            return False
+        if role == 'faculty':
+            owned = [row['id'] for row in conn.execute('SELECT id FROM assessments WHERE faculty_id = ?', (user_id,)).fetchall()]
+            for assessment_id in owned:
+                conn.execute('DELETE FROM assignment_submissions WHERE assessment_id = ?', (assessment_id,))
+                conn.execute('DELETE FROM assessment_links WHERE assessment_id = ?', (assessment_id,))
+            conn.execute('DELETE FROM assessments WHERE faculty_id = ?', (user_id,))
+            conn.execute('DELETE FROM assessment_test_cases WHERE assessment_id IN (SELECT id FROM coding_assessments WHERE faculty_id = ?)', (user_id,))
+            conn.execute('DELETE FROM coding_assessments WHERE faculty_id = ?', (user_id,))
+            conn.execute('DELETE FROM timetable_entries WHERE faculty_id = ?', (user_id,))
+            conn.execute('DELETE FROM faculty_sections WHERE faculty_id = ?', (user_id,))
+            conn.execute('DELETE FROM attendance_records WHERE faculty_id = ?', (user_id,))
+            conn.execute('UPDATE courses SET faculty_id = NULL WHERE faculty_id = ?', (user_id,))
+        else:
+            conn.execute('DELETE FROM attendance_records WHERE student_id = ?', (user_id,))
+            conn.execute('DELETE FROM attendance WHERE student_id = ?', (user_id,))
+            conn.execute('DELETE FROM problem_solutions WHERE user_id = ?', (user_id,))
+            conn.execute('DELETE FROM assessment_solutions WHERE user_id = ?', (user_id,))
+            conn.execute('DELETE FROM assignment_submissions WHERE roll_number = ?', (user['roll_number'],))
+        conn.execute('DELETE FROM chat_rooms WHERE user1_id = ? OR user2_id = ?', (user_id, user_id))
+        conn.execute('DELETE FROM code_rooms WHERE created_by = ?', (user_id,))
+        conn.execute('DELETE FROM code_room_messages WHERE user_id = ? OR sender_id = ?', (user_id, user_id))
+        conn.execute('DELETE FROM users WHERE id = ? AND role = ?', (user_id, role))
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
 
 @app.route('/delete_student/<int:student_id>', methods=['DELETE'])
 @admin_required
 def delete_student(student_id):
     try:
-        if USING_SUPABASE:
-            result = supabase.table('users').select('id', 'roll_number').eq('id', student_id).eq('role', 'student').limit(1).execute()
-            student = result.data[0] if result.data else None
-            if not student:
-                return jsonify({'success': False, 'message': 'Student not found'}), 404
-            supabase.table('chat_rooms').delete().or_(f"user1_id = {student_id}", f"user2_id = {student_id}").execute()
-            supabase.table('code_rooms').delete().eq('created_by', student_id).execute()
-            supabase.table('code_room_messages').delete().eq('user_id', student_id).execute()
-            supabase.table('code_room_messages').delete().eq('sender_id', student_id).execute()
-            supabase.table('attendance_records').delete().eq('student_id', student_id).execute()
-            supabase.table('attendance').delete().eq('student_id', student_id).execute()
-            supabase.table('problem_solutions').delete().eq('user_id', student_id).execute()
-            supabase.table('assessment_solutions').delete().eq('user_id', student_id).execute()
-            supabase.table('assignment_submissions').delete().eq('roll_number', student['roll_number']).execute()
-            supabase.table('users').delete().eq('id', student_id).eq('role', 'student').execute()
-        else:
-            conn = _get_connection()
-            try:
-                student = conn.execute("SELECT id, roll_number FROM users WHERE id = ? AND role = 'student'", (student_id,)).fetchone()
-                if not student:
-                    return jsonify({'success': False, 'message': 'Student not found'}), 404
-                # Remove dependent rows explicitly for older local databases too.
-                conn.execute('DELETE FROM chat_rooms WHERE user1_id = ? OR user2_id = ?', (student_id, student_id))
-                conn.execute('DELETE FROM code_rooms WHERE created_by = ?', (student_id,))
-                conn.execute('DELETE FROM code_room_messages WHERE user_id = ? OR sender_id = ?', (student_id, student_id))
-                conn.execute('DELETE FROM attendance_records WHERE student_id = ?', (student_id,))
-                conn.execute('DELETE FROM attendance WHERE student_id = ?', (student_id,))
-                conn.execute('DELETE FROM problem_solutions WHERE user_id = ?', (student_id,))
-                conn.execute('DELETE FROM assessment_solutions WHERE user_id = ?', (student_id,))
-                conn.execute('DELETE FROM assignment_submissions WHERE roll_number = ?', (student['roll_number'],))
-                conn.execute("DELETE FROM users WHERE id = ? AND role = 'student'", (student_id,))
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-            finally:
-                conn.close()
-
+        if not _delete_user_account(student_id, 'student'):
+            return jsonify({'success': False, 'message': 'Student not found'}), 404
         return jsonify({'success': True, 'message': 'Student deleted successfully'})
-    except Exception as e:
-        app.logger.exception('Request processing failed')
+    except Exception:
+        app.logger.exception('Student delete failed')
         return jsonify({'success': False, 'message': 'Failed to delete student'}), 500
+
+
+@app.route('/edit_faculty/<int:faculty_id>', methods=['PUT'])
+@admin_required
+def edit_faculty(faculty_id):
+    try:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'success': False, 'message': 'Expected a JSON object'}), 400
+        required_fields = ['name', 'email', 'roll_number', 'branch', 'subject', 'sections']
+        cleaned = {}
+        for field in required_fields:
+            value = data.get(field)
+            if not isinstance(value, str) or not value.strip():
+                return jsonify({'success': False, 'message': f'Missing required field: {field}'}), 400
+            if len(value.strip()) > 500:
+                return jsonify({'success': False, 'message': f'Field is too long: {field}'}), 400
+            cleaned[field] = value.strip()
+        cleaned['email'] = cleaned['email'].casefold()
+        if '@' not in cleaned['email'] or '.' not in cleaned['email'].rsplit('@', 1)[-1] or len(cleaned['email']) > 254:
+            return jsonify({'success': False, 'message': 'Enter a valid email address'}), 400
+        sections = list(dict.fromkeys(part.strip() for part in cleaned.pop('sections').split(',') if part.strip()))
+        if not sections or len(sections) > 20 or any(len(section) > 40 for section in sections):
+            return jsonify({'success': False, 'message': 'Enter between 1 and 20 valid sections'}), 400
+        target = supabase.table('users').select('id').eq('id', faculty_id).eq('role', 'faculty').limit(1).execute()
+        if not target.data:
+            return jsonify({'success': False, 'message': 'Faculty member not found'}), 404
+        clash = supabase.table('users').select('id').eq('email', cleaned['email']).neq('id', faculty_id).execute()
+        if clash.data:
+            return jsonify({'success': False, 'message': 'Email already exists'}), 409
+        try:
+            response = supabase.table('users').update(cleaned).eq('id', faculty_id).eq('role', 'faculty').execute()
+        except Exception as exc:
+            if 'duplicate' in str(exc).lower() or 'unique' in str(exc).lower():
+                return jsonify({'success': False, 'message': 'Email already exists'}), 409
+            raise
+        if not response.data:
+            return jsonify({'success': False, 'message': 'Failed to update faculty member'}), 500
+        supabase.table('faculty_sections').delete().eq('faculty_id', faculty_id).execute()
+        for section in sections:
+            supabase.table('faculty_sections').insert({'faculty_id': faculty_id, 'section': section}).execute()
+        return jsonify({'success': True, 'message': 'Faculty member updated successfully'})
+    except Exception:
+        app.logger.exception('Faculty update failed')
+        return jsonify({'success': False, 'message': 'Failed to update faculty member'}), 500
+
+
+@app.route('/delete_faculty/<int:faculty_id>', methods=['DELETE'])
+@admin_required
+def delete_faculty(faculty_id):
+    try:
+        if not _delete_user_account(faculty_id, 'faculty'):
+            return jsonify({'success': False, 'message': 'Faculty member not found'}), 404
+        return jsonify({'success': True, 'message': 'Faculty member deleted successfully'})
+    except Exception:
+        app.logger.exception('Faculty delete failed')
+        return jsonify({'success': False, 'message': 'Failed to delete faculty member'}), 500
 
 
 
@@ -2221,8 +2594,12 @@ def code_review():
 
 @app.route('/api/review', methods=['POST'])
 def review_code_api():
+    if _rate_limited('ai', 20, 60):
+        return jsonify({'error': 'Too many AI requests. Wait a minute and try again.'}), 429
     code = request.form.get('code', '')
     language = request.form.get('language', 'python')
+    if not isinstance(language, str) or len(language) > 40:
+        return jsonify({'error': 'Unsupported language'}), 400
     if not code or len(code) > 30000:
         return jsonify({'error': 'Code is required and must be under 30,000 characters'}), 400
     if not ai_provider_configured():
@@ -2303,11 +2680,13 @@ def student_leaderboard():
 
 @app.route('/recommend', methods=['POST'])
 def recommend_jobs():
+    if _rate_limited('ai', 20, 60):
+        return render_template('job_match_recomender.html', error='Too many AI requests. Wait a minute and try again.'), 429
     skills_input = request.form.get('skills', '').strip()
     if not skills_input or len(skills_input) > 2000:
-        return render_template('job_match_recomender.html', error='Enter skills in 2,000 characters or fewer')
+        return render_template('job_match_recomender.html', error='Enter skills in 2,000 characters or fewer'), 400
     if not ai_provider_configured():
-        return render_template('job_match_recomender.html', error='Recommendations are not configured on this server')
+        return render_template('job_match_recomender.html', error='Recommendations are not configured on this server'), 503
 
     prompt = f"""
     You are an expert career advisor.
@@ -2338,11 +2717,13 @@ def ai_code_assistant():
 
 @app.route('/solve', methods=['POST'])
 def solve_code_problem():
+    if _rate_limited('ai', 20, 60):
+        return render_template('ai_code_assistant.html', error='Too many AI requests. Wait a minute and try again.'), 429
     question = request.form.get('question', '').strip()
     if not question or len(question) > 3000:
-        return render_template('ai_code_assistant.html', error='Enter a question in 3,000 characters or fewer')
+        return render_template('ai_code_assistant.html', error='Enter a question in 3,000 characters or fewer'), 400
     if not ai_provider_configured():
-        return render_template('ai_code_assistant.html', error='The AI assistant is not configured on this server')
+        return render_template('ai_code_assistant.html', error='The AI assistant is not configured on this server'), 503
 
     prompt = f"""
     You are a helpful coding assistant.
@@ -2383,20 +2764,32 @@ def chat_page():
         # Fetch user details
         user_response = supabase.table('users').select('*').eq('id', user_id).execute()
         user_details = user_response.data[0] if user_response.data else None
-        
-        # Fetch recent chat rooms or create a default room
+
+        # Fetch recent chat rooms for this user and resolve the other participant's name.
         chat_rooms_response = supabase.table('chat_rooms').select('*').or_(
             f"user1_id = {user_id}",
             f"user2_id = {user_id}"
         ).execute()
-        
-        return render_template('chat.html', 
-                               user=user_details, 
-                               chat_rooms=chat_rooms_response.data,
-                               user_role=user_role)
-    
-    except Exception as e:
-        return render_template('chat.html', error=str(e))
+        rooms = chat_rooms_response.data or []
+        other_ids = list({room['user2_id'] if str(room.get('user1_id')) == str(user_id) else room['user1_id'] for room in rooms if room.get('user1_id') is not None and room.get('user2_id') is not None})
+        names = {}
+        if other_ids:
+            lookup = supabase.table('users').select('id', 'name').in_('id', other_ids).execute().data or []
+            names = {row['id']: row.get('name') for row in lookup}
+        for room in rooms:
+            other_id = room['user2_id'] if str(room.get('user1_id')) == str(user_id) else room['user1_id']
+            room['other_user_id'] = other_id
+            room['other_user_name'] = names.get(other_id) or 'Campus member'
+
+        return render_template('chat.html',
+                               user=user_details,
+                               chat_rooms=rooms,
+                               user_role=user_role,
+                               current_user_id=user_id)
+
+    except Exception:
+        app.logger.exception('Chat page could not be loaded')
+        return render_template('chat.html', error='The chat could not be loaded. Try again shortly.', chat_rooms=[], user=None, user_role=user_role, current_user_id=user_id)
 
 @app.route('/create_chat_room', methods=['POST'])
 def create_chat_room():
@@ -2473,9 +2866,9 @@ def create_chat_room():
         else:
             return jsonify({'status': 'error', 'message': 'Failed to create chat room'}), 500
     
-    except Exception as e:
-        app.logger.exception('Request processing failed')
-        return jsonify({'status': 'error', 'message': 'Failed to send message'}), 500
+    except Exception:
+        app.logger.exception('Chat room could not be created')
+        return jsonify({'status': 'error', 'message': 'Failed to create chat room'}), 500
 
 @app.route('/send_chat_message', methods=['POST'])
 def send_chat_message():
@@ -2487,7 +2880,9 @@ def send_chat_message():
     
     if not user_id:
         return jsonify({'status': 'error', 'message': 'Unauthorized'}), 401
-    
+    if _rate_limited('chat_message', 60, 60):
+        return jsonify({'status': 'error', 'message': 'Too many messages. Wait a moment and try again.'}), 429
+
     try:
         # Get message details
         room_id = request.form.get('room_id')
@@ -2536,9 +2931,9 @@ def send_chat_message():
         else:
             return jsonify({'status': 'error', 'message': 'Failed to send message'}), 500
     
-    except Exception as e:
-        app.logger.exception('Request processing failed')
-        return jsonify({'status': 'error', 'message': str(e)}), 500
+    except Exception:
+        app.logger.exception('Chat message could not be sent')
+        return jsonify({'status': 'error', 'message': 'Failed to send message'}), 500
 
 @app.route('/get_users', methods=['POST'])
 def get_users():
@@ -2562,10 +2957,10 @@ def get_current_user_id():
     Retrieve the current logged-in user's ID
     """
     user_id = session.get('user_id')
-    
+
     if not user_id:
         return jsonify({'status': 'error', 'message': 'Unauthorized'}), 401
-    
+
     try:
         # Validate user exists
         user_response = supabase.table('users').select('id', 'role').eq('id', user_id).execute()
@@ -2579,9 +2974,9 @@ def get_current_user_id():
             'role': user_response.data[0]['role']
         })
     
-    except Exception as e:
-        app.logger.exception('Request processing failed')
-        return jsonify({'status': 'error', 'message': str(e)}), 500
+    except Exception:
+        app.logger.exception('Facility chat room could not be created')
+        return jsonify({'status': 'error', 'message': 'Failed to create chat room'}), 500
 
 @app.route('/faculty_chat')
 def faculty_chat():
@@ -2599,11 +2994,31 @@ def faculty_chat():
         
         if not user_data or user_data['role'] != 'faculty':
             return redirect(url_for('login'))
-        
-        return render_template('faculty_chat.html', user_name=user_data['name'])
-    
-    except Exception as e:
-        app.logger.exception('Request processing failed')
+
+        chat_rooms_response = supabase.table('chat_rooms').select('*').or_(
+            f"user1_id = {user_id}",
+            f"user2_id = {user_id}"
+        ).execute()
+        rooms = chat_rooms_response.data or []
+        other_ids = list({room['user2_id'] if str(room.get('user1_id')) == str(user_id) else room['user1_id'] for room in rooms if room.get('user1_id') is not None and room.get('user2_id') is not None})
+        names = {}
+        if other_ids:
+            lookup = supabase.table('users').select('id', 'name').in_('id', other_ids).execute().data or []
+            names = {row['id']: row.get('name') for row in lookup}
+        for room in rooms:
+            other_id = room['user2_id'] if str(room.get('user1_id')) == str(user_id) else room['user1_id']
+            room['other_user_id'] = other_id
+            room['other_user_name'] = names.get(other_id) or 'Student'
+
+        return render_template('faculty_chat.html',
+                               user_name=user_data['name'],
+                               user={'id': user_id, 'name': user_data['name'], 'role': 'faculty'},
+                               chat_rooms=rooms,
+                               user_role='faculty',
+                               current_user_id=user_id)
+
+    except Exception:
+        app.logger.exception('Faculty chat could not be loaded')
         return redirect(url_for('login'))
 
 @app.route('/create_faculty_chat_room', methods=['POST'])
@@ -2685,9 +3100,9 @@ def create_faculty_chat_room():
             'message': 'Chat room created successfully'
         })
     
-    except Exception as e:
-        app.logger.exception('Request processing failed')
-        return jsonify({'status': 'error', 'message': str(e)}), 500
+    except Exception:
+        app.logger.exception('Facility chat room could not be created')
+        return jsonify({'status': 'error', 'message': 'Failed to create chat room'}), 500
 
 @app.route('/get_chat_messages/<int:room_id>')
 def get_chat_messages(room_id):
@@ -2711,37 +3126,24 @@ def get_chat_messages(room_id):
         if user_id not in [room_data['user1_id'], room_data['user2_id']]:
             return jsonify({'status': 'error', 'message': 'Unauthorized to access this chat room'}), 403
         
-        # Fetch messages for the room, using the existing timestamp column
-        messages_response = supabase.table('chat_messages').select('*').eq('room_id', room_id).order('created_at', desc=True).execute()
-        
-        # Sort messages by timestamp if created_at is not available
-        if messages_response.data and 'created_at' not in messages_response.data[0]:
-            if 'timestamp' in messages_response.data[0]:
-                messages_response.data.sort(key=lambda x: x.get('timestamp', ''), reverse=True)
-            elif 'id' in messages_response.data[0]:
-                # Fallback to sorting by ID if no timestamp
-                messages_response.data.sort(key=lambda x: x.get('id', 0), reverse=True)
-        
-        # Enrich messages with sender details
+        messages_response = supabase.table('chat_messages').select('*').eq('room_id', room_id).order('created_at', desc=False).execute()
         messages = messages_response.data or []
-        
-        # Fetch sender details for each message
-        sender_ids = list(set(msg['sender_id'] for msg in messages))
-        users_response = supabase.table('users').select('id', 'name', 'role').in_('id', sender_ids).execute()
-        
-        # Create a lookup dictionary for user details
-        users_lookup = {user['id']: user for user in users_response.data}
-        
-        # Enrich messages with sender information
+        messages.sort(key=lambda msg: (msg.get('created_at') or msg.get('timestamp') or '', msg.get('id') or 0))
+
+        sender_ids = list({msg.get('sender_id') for msg in messages if msg.get('sender_id') is not None})
+        users_lookup = {}
+        if sender_ids:
+            users_response = supabase.table('users').select('id', 'name', 'role').in_('id', sender_ids).execute()
+            users_lookup = {user['id']: user for user in users_response.data}
+
         enriched_messages = []
         for msg in messages:
-            sender = users_lookup.get(msg['sender_id'], {'name': 'Unknown', 'role': 'Unknown'})
-            enriched_msg = {
+            sender = users_lookup.get(msg.get('sender_id'), {'name': 'Unknown', 'role': 'Unknown'})
+            enriched_messages.append({
                 **msg,
-                'sender_name': sender['name'],
-                'sender_role': sender['role']
-            }
-            enriched_messages.append(enriched_msg)
+                'sender_name': sender.get('name') or 'Unknown',
+                'sender_role': sender.get('role') or 'Unknown',
+            })
         
         return jsonify({
             'status': 'success', 
@@ -2753,9 +3155,9 @@ def get_chat_messages(room_id):
             }
         })
     
-    except Exception as e:
-        app.logger.exception('Request processing failed')
-        return jsonify({'status': 'error', 'message': str(e)}), 500
+    except Exception:
+        app.logger.exception('Chat messages could not be loaded')
+        return jsonify({'status': 'error', 'message': 'Failed to fetch messages'}), 500
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))

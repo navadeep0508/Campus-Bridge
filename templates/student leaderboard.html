@@ -3,16 +3,49 @@
 {% block topbar_title %}Leaderboard{% endblock %}
 {% block topbar_subtitle %}<div class="topbar-subtitle">See how your practice is adding up</div>{% endblock %}
 {% block content %}
-<section class="page-header"><div><span class="page-kicker">Community</span><h1 class="page-title">Coding leaderboard</h1><p class="page-desc">Learners are ranked by points earned from completed coding challenges and assessments.</p></div></section>
-{% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
+<section class="page-header">
+  <div>
+    <span class="page-kicker">Community</span>
+    <h1 class="page-title">Coding leaderboard</h1>
+    <p class="page-desc">Learners are ranked by points earned from completed coding challenges and assessments.</p>
+  </div>
+</section>
+
 <div class="stat-row leaderboard-stats">
-  <article class="stat-card"><span class="stat-label">Learners shown</span><strong class="stat-value">{{ stats.learners }}</strong></article>
-  <article class="stat-card"><span class="stat-label">Learners with points</span><strong class="stat-value">{{ stats.participants }}</strong></article>
-  <article class="stat-card"><span class="stat-label">Top score</span><strong class="stat-value">{{ stats.top_score }}</strong><span class="stat-unit">points</span></article>
-  <article class="stat-card"><span class="stat-label">Your rank in top 100</span><strong class="stat-value">{% if current_rank %}#{{ current_rank }}{% else %}—{% endif %}</strong></article>
+  <article class="stat"><span class="stat-label">Learners shown</span><strong class="stat-value">{{ stats.learners }}</strong></article>
+  <article class="stat"><span class="stat-label">Learners with points</span><strong class="stat-value">{{ stats.participants }}</strong></article>
+  <article class="stat"><span class="stat-label">Top score</span><strong class="stat-value">{{ stats.top_score }}</strong><span class="stat-unit"> points</span></article>
+  <article class="stat"><span class="stat-label">Your rank in top 100</span><strong class="stat-value">{% if current_rank %}#{{ current_rank }}{% else %}—{% endif %}</strong></article>
 </div>
-<section class="panel leaderboard-panel"><div class="panel-header"><div><h2 class="panel-title">Top learners</h2><p class="panel-desc">Showing up to 100 student accounts</p></div><span class="badge badge-primary">Points</span></div>
-  {% if learners %}<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Rank</th><th scope="col">Learner</th><th scope="col">Roll number</th><th scope="col">Points</th></tr></thead><tbody>{% for learner in learners %}<tr{% if learner.id|string == session.get('user_id')|string %} class="current-learner"{% endif %}><td><span class="leaderboard-rank">{{ loop.index }}</span></td><td>{{ learner.name or 'Student' }}{% if learner.id|string == session.get('user_id')|string %}<span class="badge badge-primary leaderboard-you">You</span>{% endif %}</td><td>{{ learner.roll_number or '—' }}</td><td><strong>{{ learner.points }}</strong></td></tr>{% endfor %}</tbody></table></div>
-  {% else %}<div class="empty-state"><span class="empty-state-icon"><i data-lucide="trophy"></i></span><h3>No points recorded yet</h3><p>Complete a coding challenge to be the first learner on the leaderboard.</p><a class="btn btn-primary" href="{{ url_for('myverse') }}">Start a challenge</a></div>{% endif %}
+
+<section class="panel leaderboard-panel">
+  <div class="panel-header">
+    <div><h2 class="panel-title">Top learners</h2><p class="panel-desc">Showing up to 100 student accounts</p></div>
+    <span class="badge badge-primary">Points</span>
+  </div>
+  {% if learners %}
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th scope="col">Rank</th><th scope="col">Learner</th><th scope="col">Roll number</th><th scope="col">Points</th></tr></thead>
+      <tbody>
+        {% for learner in learners %}
+        <tr{% if learner.id|string == session.get('user_id')|string %} class="current-learner"{% endif %}>
+          <td><span class="leaderboard-rank">{{ loop.index }}</span></td>
+          <td>{{ learner.name or 'Student' }}{% if learner.id|string == session.get('user_id')|string %}<span class="badge badge-primary leaderboard-you">You</span>{% endif %}</td>
+          <td>{{ learner.roll_number or '—' }}</td>
+          <td><strong>{{ learner.points }}</strong></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <span class="empty-state-icon"><i data-lucide="trophy" aria-hidden="true"></i></span>
+    <h3>No points recorded yet</h3>
+    <p>Complete a coding challenge to be the first learner on the leaderboard.</p>
+    <a class="btn btn-primary" href="{{ url_for('myverse') }}">Start a challenge</a>
+  </div>
+  {% endif %}
 </section>
 {% endblock %}

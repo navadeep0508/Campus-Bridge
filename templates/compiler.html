@@ -1,666 +1,94 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Code Playground</title>
-    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
-    <style>
-        :root {
-            --primary-gradient: linear-gradient(90deg, #ffffff 0%, #ffffff 70%, #4CAF50 100%);
-            --secondary-gradient: linear-gradient(90deg, #4CAF50 0%, #81C784 100%);
-            --dark-gradient: linear-gradient(90deg, #333333 0%, #555555 100%);
-            --text-primary: #333333;
-            --text-light: #ffffff;
-            --text-secondary: #555555;
-            --bg-light: rgba(255, 255, 255, 0.8);
-            --card-bg: rgba(255, 255, 255, 0.9);
-            --card-border: rgba(76, 175, 80, 0.4);
-            --accent-color: #4CAF50;
-            --sidebar-width: 250px;
-        }
-
-        body { 
-            font-family: 'JetBrains Mono', monospace; 
-            background: var(--primary-gradient);
-            color: var(--text-primary);
-            min-height: 100vh;
-        }
-
-        .dashboard-container {
-            display: flex;
-            min-height: 100vh;
-        }
-
-        /* Sidebar Styles */
-        .sidebar {
-            width: var(--sidebar-width);
-            background: var(--dark-gradient);
-            backdrop-filter: blur(10px);
-            color: var(--text-light);
-            position: fixed;
-            height: 100vh;
-            transition: all 0.3s ease;
-            z-index: 1000;
-            border-right: 1px solid var(--card-border);
-            display: flex;
-            flex-direction: column;
-        }
-
-        .sidebar.collapsed {
-            width: 60px;
-        }
-
-        .sidebar.collapsed .sidebar-header h2,
-        .sidebar.collapsed .nav-section h3,
-        .sidebar.collapsed .nav-item span {
-            display: none;
-        }
-
-        .sidebar.collapsed .nav-item {
-            padding: 0.8rem;
-            justify-content: center;
-        }
-
-        .sidebar.collapsed .nav-item i {
-            margin-right: 0;
-        }
-
-        .sidebar-toggle {
-            position: absolute;
-            right: -12px;
-            top: 20px;
-            background: var(--accent-color);
-            color: var(--text-light);
-            border: none;
-            width: 24px;
-            height: 24px;
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            cursor: pointer;
-            z-index: 1001;
-            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
-        }
-
-        .sidebar-toggle:hover {
-            transform: scale(1.1);
-        }
-
-        .sidebar-toggle i {
-            transition: transform 0.3s ease;
-        }
-
-        .sidebar.collapsed .sidebar-toggle i {
-            transform: rotate(180deg);
-        }
-
-        .sidebar-header {
-            padding: 1.5rem;
-            border-bottom: 1px solid var(--card-border);
-            flex-shrink: 0;
-        }
-
-        .college-info-section {
-            padding: 1.5rem;
-            border-bottom: 1px solid var(--card-border);
-            background: var(--accent-color);
-            flex-shrink: 0;
-        }
-
-        .college-name {
-            font-size: 1.1rem;
-            font-weight: 600;
-            color: var(--text-light);
-            margin-bottom: 0.5rem;
-        }
-
-        .department-name {
-            font-size: 0.9rem;
-            color: var(--text-secondary);
-            opacity: 0.9;
-        }
-
-        .sidebar.collapsed .college-info-section {
-            display: none;
-        }
-
-        .sidebar-header h2 {
-            font-size: 1.5rem;
-            font-weight: 600;
-            color: var(--text-light);
-        }
-
-        .menu-toggle {
-            display: none;
-            position: fixed;
-            top: 1rem;
-            left: 1rem;
-            z-index: 1001;
-            background: var(--text-light);
-            color: var(--text-primary);
-            border: none;
-            padding: 0.5rem;
-            border-radius: 5px;
-            cursor: pointer;
-        }
-
-        .sidebar-nav {
-            flex: 1;
-            overflow-y: auto;
-            padding-right: 0.5rem;
-            scrollbar-width: thin;
-            scrollbar-color: var(--accent-color) transparent;
-        }
-
-        .sidebar-nav::-webkit-scrollbar {
-            width: 4px;
-        }
-
-        .sidebar-nav::-webkit-scrollbar-track {
-            background: transparent;
-        }
-
-        .sidebar-nav::-webkit-scrollbar-thumb {
-            background: var(--accent-color);
-            border-radius: 2px;
-        }
-
-        .sidebar-nav::-webkit-scrollbar-thumb:hover {
-            background: var(--secondary-gradient);
-        }
-
-        .nav-section {
-            padding: 1.5rem;
-            border-bottom: 1px solid var(--card-border);
-        }
-
-        .nav-section:last-child {
-            border-bottom: none;
-        }
-
-        .nav-section h3 {
-            color: var(--text-light);
-            font-size: 0.8rem;
-            text-transform: uppercase;
-            margin-bottom: 1rem;
-            opacity: 0.8;
-        }
-
-        .nav-item {
-            display: flex;
-            align-items: center;
-            padding: 0.8rem 1rem;
-            color: var(--text-light);
-            text-decoration: none;
-            border-radius: 5px;
-            margin-bottom: 0.5rem;
-            transition: all 0.3s;
-            background: transparent;
-        }
-
-        .nav-item:hover, .nav-item.active {
-            background: rgba(76, 175, 80, 0.2);
-            color: var(--text-light);
-        }
-
-        .nav-item i {
-            margin-right: 1rem;
-            width: 20px;
-            text-align: center;
-        }
-
-        /* Main Content Styles */
-        .main-content {
-            flex: 1;
-            margin-left: var(--sidebar-width);
-            transition: margin-left 0.3s ease;
-        }
-
-        .container { 
-            background-color: transparent;
-            backdrop-filter: blur(10px);
-            max-width: 1200px;
-        }
-
-        .card {
-            background: var(--card-bg);
-            backdrop-filter: blur(10px);
-            border: 1px solid var(--card-border);
-        }
-
-        .rounded { 
-            border-radius: 8px; 
-        }
-
-        .shadow { 
-            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.2); 
-        }
-
-        .hover\:bg-blue-700:hover { 
-            background-color: var(--accent-color);
-            color: var(--text-light);
-        }
-
-        select, textarea {
-            background: var(--card-bg) !important;
-            color: var(--text-primary) !important;
-            border: 1px solid var(--card-border) !important;
-        }
-
-        select:focus, textarea:focus {
-            outline: none;
-            border-color: var(--accent-color) !important;
-        }
-
-        .monaco-editor {
-            border-radius: 8px;
-            overflow: hidden;
-        }
-
-        .output-container {
-            background: var(--card-bg);
-            border: 1px solid var(--card-border);
-            color: var(--text-primary);
-        }
-
-        /* Custom Scrollbar */
-        ::-webkit-scrollbar {
-            width: 8px;
-        }
-
-        ::-webkit-scrollbar-track {
-            background: var(--dark-gradient);
-        }
-
-        ::-webkit-scrollbar-thumb {
-            background: var(--accent-color);
-            border-radius: 4px;
-        }
-
-        ::-webkit-scrollbar-thumb:hover {
-            background: var(--secondary-gradient);
-        }
-
-        /* Button Styles */
-        .submit-btn {
-            background: var(--accent-color);
-            color: var(--text-light);
-            transition: all 0.3s ease;
-        }
-
-        .submit-btn:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 5px 15px rgba(76, 175, 80, 0.3);
-        }
-
-        /* Problem Difficulty Styles */
-        .problem-difficulty {
-            padding: 0.3rem 0.8rem;
-            border-radius: 15px;
-            font-size: 0.8rem;
-        }
-
-        .difficulty-easy {
-            background: rgba(76, 175, 80, 0.2);
-            color: var(--accent-color);
-        }
-
-        .difficulty-medium {
-            background: rgba(255, 152, 0, 0.2);
-            color: #FF9800;
-        }
-
-        .difficulty-hard {
-            background: rgba(244, 67, 54, 0.2);
-            color: #F44336;
-        }
-
-        /* Responsive Design */
-        @media (max-width: 768px) {
-            .menu-toggle {
-                display: block;
-            }
-
-            .sidebar {
-                transform: translateX(-100%);
-            }
-
-            .sidebar.active {
-                transform: translateX(0);
-            }
-
-            .main-content {
-                margin-left: 0;
-            }
-        }
-    </style>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-
-</head>
-<body>
-    <button class="menu-toggle" id="menuToggle" type="button" aria-label="Open navigation" aria-controls="sidebar">
-        <i class="fas fa-bars"></i>
-    </button>
-
-    <div class="dashboard-container">
-        <!-- Sidebar -->
-        <aside class="sidebar" id="sidebar">
-            <button class="sidebar-toggle" id="sidebarToggle" type="button" aria-label="Collapse sidebar" aria-controls="sidebar" aria-expanded="true">
-                <i class="fas fa-chevron-left"></i>
-            </button>
-            <div class="sidebar-header">
-                <h2>Campus Bridge</h2>
-            </div>
-
-            <nav class="sidebar-nav">
-                <div class="nav-section">
-                    <h3>Main</h3>
-                    <a href="{{ url_for('home_page') }}" class="nav-item">
-                        <i class="fas fa-home"></i>
-                        <span>Dashboard</span>
-                    </a>
-                    <a href="{{ url_for('mycourse') }}" class="nav-item">
-                        <i class="fas fa-book"></i>
-                        <span>My Courses</span>
-                    </a>
-                </div>
-
-                <div class="nav-section">
-                    <h3>Institution</h3>
-                    <a href="{{ url_for('institution') }}" class="nav-item">
-                        <i class="fas fa-university"></i>
-                        <span>My Institution</span>
-                    </a>
-                    <a href="{{ url_for('chat_page') }}" class="nav-item">
-                        <i class="fas fa-clock"></i>
-                        <span>Faculty interaction</span>
-                    </a>
-                </div>
-
-                <div class="nav-section">
-                    <h3>Academic</h3>
-                    <a href="{{ url_for('attendance') }}" class="nav-item">
-                        <i class="fas fa-user-check"></i>
-                        <span>Attendance</span>
-                    </a>
-                    <a href="{{ url_for('student_assignments') }}" class="nav-item">
-                        <i class="fas fa-tasks"></i>
-                        <span>Assignments</span>
-                    </a>
-                    <a href="{{ url_for('timetable') }}" class="nav-item">
-                        <i class="fas fa-clock"></i>
-                        <span>Timetable</span>
-                    </a>
-                </div>
-
-                <div class="nav-section">
-                    <h3>Coding</h3>
-                    <a href="{{ url_for('coding_tracks') }}" class="nav-item">
-                        <i class="fas fa-code-branch"></i>
-                        <span>Coding Tracks</span>
-                    </a>
-                    <a href="{{ url_for('myverse') }}" class="nav-item">
-                        <i class="fas fa-laptop-code"></i>
-                        <span>My Verse</span>
-                    </a>
-                    <a href="{{ url_for('compiler') }}" class="nav-item active">
-                        <i class="fas fa-terminal"></i>
-                        <span>Online Compiler</span>
-                    </a>
-                    <a href="{{ url_for('student_coding_assesment') }}" class="nav-item">
-                        <i class="fas fa-file-code"></i>
-                        <span>Coding Assignment</span>
-                    </a>
-                </div>
-
-                <div class="nav-section">
-                    <h3><i class="fas fa-robot"></i> AI Assistant</h3>
-                    <a href="{{ url_for('ai_code_assistant') }}" class="nav-item">
-                        <i class="fas fa-code"></i>
-                        <span>AI Code Assistant</span>
-                    </a>
-                    <a href="{{ url_for('code_review') }}" class="nav-item">
-                        <i class="fas fa-check-double"></i>
-                        <span>Smart Code Review Bot</span>
-                    </a>
-                    <a href="{{ url_for('job_match_recomender1') }}" class="nav-item">
-                        <i class="fas fa-briefcase"></i>
-                        <span>Job Match Recommender</span>
-                    </a>
-                </div>
-
-                <div class="nav-section">
-                    <h3><i class="fas fa-users"></i> Community</h3>
-                    <a href="{{ url_for('code_room') }}" class="nav-item">
-                        <i class="fas fa-code"></i>
-                        <span>Live Group Code Room</span>
-                    </a>
-                </div>
-            </nav>
-        </aside>
-
-        <!-- Main Content -->
-        <main class="main-content">
-            <div class="container mx-auto p-4">
-                {% if problem %}
-                <!-- Problem Description -->
-                <div class="card p-4 rounded shadow mb-4">
-                    <h2 class="text-2xl font-bold mb-2">{{ problem.title }}</h2>
-                    <div class="flex items-center gap-2 mb-4">
-                        <span class="problem-difficulty difficulty-{{ problem.difficulty }}">{{ problem.difficulty|title }}</span>
-                        <span class="text-accent-color">{{ problem.points }} points</span>
-                    </div>
-                    <p class="text-text-secondary mb-4">{{ problem.description }}</p>
-                    <div class="bg-bg-light p-4 rounded">
-                        <h3 class="font-bold mb-2">Sample Test Cases:</h3>
-                        <div class="space-y-2">
-                            {% for test_case in problem.test_cases[:2] %}
-                            <div class="bg-card-bg p-3 rounded">
-                                <div class="mb-1"><span class="text-accent-color">Input:</span> {{ test_case.input }}</div>
-                                <div><span class="text-accent-color">Expected Output:</span> {{ test_case.output }}</div>
-                            </div>
-                            {% endfor %}
-                        </div>
-                    </div>
-                </div>
-                {% endif %}
-
-                <!-- Code Editor and Controls -->
-                <div class="card p-4 rounded shadow">
-                    <div class="mb-4">
-                        <label for="language" class="block text-sm font-medium text-text-secondary">Select Language:</label>
-                        <select id="language" class="mt-1 block w-full rounded p-2 bg-card-bg text-text-primary border border-bg-light">
-                            <option value="71">Python</option>
-                            <option value="63">JavaScript</option>
-                            <option value="62">Java</option>
-                            <option value="50">C</option>
-                            <option value="54">C++</option>
-                        </select>
-                    </div>
-                    <div id="editor" class="h-96 rounded mb-4"></div>
-                    {% if not problem %}
-                    <div class="mb-4">
-                        <label for="custom-input" class="block text-sm font-medium text-text-secondary">Custom Input:</label>
-                        <textarea id="custom-input" class="mt-1 block w-full rounded p-2 bg-card-bg text-text-primary border border-bg-light" rows="4"></textarea>
-                    </div>
-                    {% endif %}
-                    <button id="submit" class="submit-btn font-bold py-2 px-4 rounded w-full" type="button">
-                        {{ 'Submit Solution' if problem else 'Run Code' }}
-                    </button>
-                    <div id="output" class="mt-4 output-container p-4 rounded h-32 overflow-y-auto bg-card-bg border border-bg-light"></div>
-                </div>
-
-                {% if problem %}
-                <!-- Test Results Section (Initially Hidden) -->
-                <div id="test-results" class="card p-4 rounded shadow mt-4" style="display: none;">
-                    <h3 class="text-xl font-bold mb-4">Test Results</h3>
-                    <div id="test-cases-results" class="space-y-4"></div>
-                    <div id="final-result" class="mt-4 p-4 rounded text-center"></div>
-                </div>
-                {% endif %}
-            </div>
-        </main>
+{% extends "layouts/app.html" %}
+{% block title %}{% if problem %}{{ problem.title }} — {% endif %}Compiler — Campus Bridge{% endblock %}
+{% block topbar_title %}Compiler{% endblock %}
+{% block topbar_subtitle %}<div class="topbar-subtitle">Write, run, and submit code</div>{% endblock %}
+{% block content_class %}is-wide{% endblock %}
+{% block content %}
+<div id="compilerApp" data-problem-id="{{ problem.id if problem else '' }}">
+<section class="page-header">
+  <div>
+    <span class="page-kicker">{% if problem %}Practice challenge{% else %}Code playground{% endif %}</span>
+    <h1 class="page-title">{% if problem %}{{ problem.title }}{% else %}Code playground{% endif %}</h1>
+    <p class="page-desc">{% if problem %}{{ problem.description }}{% else %}Run a program in Python, JavaScript, Java, C, or C++. Code execution needs Judge0 on the server.{% endif %}</p>
+  </div>
+</section>
+
+{% if not execution_configured %}
+<div class="notice notice-warning" role="status"><i data-lucide="triangle-alert" aria-hidden="true"></i><span><strong>Code execution is not configured.</strong> Set <code class="code-inline">JUDGE0_API_KEY</code> on the server to run code.</span></div>
+{% endif %}
+
+<div class="workspace-layout">
+  <div class="stack">
+    {% if problem %}
+    <section class="panel">
+      <div class="panel-header">
+        <div><h2 class="panel-title">Challenge details</h2><p class="panel-desc">{{ problem.points }} points · {{ problem.difficulty|capitalize }}</p></div>
+      </div>
+      <div class="panel-body">
+        <h3 class="subhead">Sample test cases</h3>
+        {% for test_case in problem.test_cases %}
+        <div class="test-result" style="margin-top:.5rem">
+          <div class="test-result-head"><span>Sample {{ loop.index }}</span></div>
+          <dl>
+            <dt>Input</dt><dd>{{ test_case.input }}</dd>
+            <dt>Expected</dt><dd>{{ test_case.output }}</dd>
+          </dl>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+    {% else %}
+    <section class="panel">
+      <div class="panel-header"><div><h2 class="panel-title">Custom input</h2><p class="panel-desc">Sent to your program on standard input</p></div></div>
+      <div class="panel-body">
+        <div class="form-field">
+          <label for="custom-input">Input</label>
+          <textarea id="custom-input" rows="6" maxlength="10000" placeholder="Optional input for your program"></textarea>
+        </div>
+      </div>
+    </section>
+    {% endif %}
+    <section class="panel">
+      <div class="panel-header"><div><h2 class="panel-title">Output</h2><p class="panel-desc">Results from the execution service</p></div></div>
+      <div class="panel-body">
+        <div id="output" class="output-box" aria-live="polite">Ready when you are.</div>
+        <div id="test-results" class="mt-3" hidden>
+          <h3 class="subhead">Test results</h3>
+          <div id="test-cases-results"></div>
+          <div id="final-result" class="mt-3"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <div class="editor-toolbar">
+      <label class="form-label" for="language" style="margin:0">Language</label>
+      <select id="language" class="select" style="width:auto;min-width:140px">
+        <option value="python">Python</option>
+        <option value="javascript">JavaScript</option>
+        <option value="java">Java</option>
+        <option value="c">C</option>
+        <option value="cpp">C++</option>
+      </select>
     </div>
-
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.21.2/min/vs/loader.js"></script>
-    <script>
-        // Monaco Editor Setup
-        require.config({ paths: { 'vs': 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.21.2/min/vs' }});
-        require(['vs/editor/editor.main'], function() {
-            window.editor = monaco.editor.create(document.getElementById('editor'), {
-                value: '# Write your code here\n',
-                language: 'python',
-                theme: 'vs-dark',
-                minimap: { enabled: false }
-            });
-
-            // Handle language change
-            document.getElementById('language').addEventListener('change', function(e) {
-                const languageMap = {
-                    '71': 'python',
-                    '63': 'javascript',
-                    '62': 'java',
-                    '50': 'c',
-                    '54': 'cpp'
-                };
-                monaco.editor.setModelLanguage(editor.getModel(), languageMap[e.target.value]);
-            });
-        });
-
-        // Submit button click handler
-        document.getElementById('submit').addEventListener('click', async function() {
-            const code = window.editor.getValue();
-            const languageId = document.getElementById('language').value;
-            const outputDiv = document.getElementById('output');
-            const testResultsDiv = document.getElementById('test-results');
-            const testCasesResultsDiv = document.getElementById('test-cases-results');
-            const finalResultDiv = document.getElementById('final-result');
-
-            outputDiv.innerHTML = 'Processing...';
-
-            {% if problem %}
-            try {
-                const response = await fetch('/submit', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({
-                        code: code,
-                        language_id: parseInt(languageId),
-                        problem_id: {{ problem.id }}
-                    })
-                });
-
-                const data = await response.json();
-
-                if (data.error) {
-                    outputDiv.innerHTML = `Error: ${escapeHTML(data.error)}`;
-                    return;
-                }
-
-                // Display test results
-                testResultsDiv.style.display = 'block';
-                testCasesResultsDiv.innerHTML = data.results.map((result, index) => `
-                    <div class="bg-card-bg p-4 rounded">
-                        <div class="flex justify-between items-center mb-2">
-                            <h4 class="font-bold">Test Case ${index + 1}</h4>
-                            <span class="${result.passed ? 'text-green-500' : 'text-red-500'}">
-                                ${result.passed ? '✓ Passed' : '✗ Failed'}
-                            </span>
-                        </div>
-                        <div class="space-y-1 text-sm">
-                            <div><span class="text-accent-color">Input:</span> ${escapeHTML(result.input)}</div>
-                            <div><span class="text-accent-color">Expected:</span> ${escapeHTML(result.expected)}</div>
-                            <div><span class="text-accent-color">Output:</span> ${escapeHTML(result.actual || 'No output')}</div>
-                            ${result.error ? `<div class="text-red-500">Error: ${escapeHTML(result.error)}</div>` : ''}
-                        </div>
-                    </div>
-                `).join('');
-
-                finalResultDiv.innerHTML = data.all_passed
-                    ? `<div class="text-green-500 font-bold">All tests passed! You earned ${data.points_earned} points.</div>`
-                    : '<div class="text-red-500 font-bold">Some tests failed. Try again!</div>';
-
-                outputDiv.innerHTML = 'Submission processed. Check the test results below.';
-            } catch (error) {
-                outputDiv.innerHTML = `Error: ${escapeHTML(error.message)}`;
-            }
-            {% else %}
-            try {
-                const response = await fetch('/run', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({
-                        code: code,
-                        language: document.getElementById('language').options[document.getElementById('language').selectedIndex].text.toLowerCase(),
-                        input: document.getElementById('custom-input').value
-                    })
-                });
-
-                const data = await response.json();
-                if (data.error) {
-                    outputDiv.innerHTML = `Error: ${escapeHTML(data.error)}`;
-                } else {
-                    outputDiv.innerHTML = `
-                        <div class="mb-2"><strong>Output:</strong> ${escapeHTML(data.stdout || 'No output')}</div>
-                        ${data.stderr ? `<div class="text-red-500"><strong>Error:</strong> ${escapeHTML(data.stderr)}</div>` : ''}
-                        ${data.time ? `<div class="text-sm text-gray-400">Time: ${escapeHTML(data.time)}s</div>` : ''}
-                        ${data.memory ? `<div class="text-sm text-gray-400">Memory: ${escapeHTML(data.memory)}KB</div>` : ''}
-                    `;
-                }
-            } catch (error) {
-                outputDiv.innerHTML = `Error: ${escapeHTML(error.message)}`;
-            }
-            {% endif %}
-        });
-
-        // Sidebar toggle functionality
-        const menuToggle = document.getElementById('menuToggle');
-        const sidebar = document.getElementById('sidebar');
-        const sidebarToggle = document.getElementById('sidebarToggle');
-
-        menuToggle.addEventListener('click', () => {
-            sidebar.classList.toggle('active');
-        });
-
-        sidebarToggle.addEventListener('click', () => {
-            sidebar.classList.toggle('collapsed');
-            // Adjust main content margin when sidebar is collapsed
-            const mainContent = document.querySelector('.main-content');
-            if (sidebar.classList.contains('collapsed')) {
-                mainContent.style.marginLeft = '60px';
-            } else {
-                mainContent.style.marginLeft = '250px';
-            }
-        });
-
-        // Close sidebar when clicking outside on mobile
-        document.addEventListener('click', (e) => {
-            if (window.innerWidth <= 768) {
-                if (!sidebar.contains(e.target) && !menuToggle.contains(e.target)) {
-                    sidebar.classList.remove('active');
-                }
-            }
-        });
-
-        // Handle window resize
-        window.addEventListener('resize', () => {
-            if (window.innerWidth > 768) {
-                sidebar.classList.remove('active');
-            }
-        });
-    </script>
-  <script src="https://unpkg.com/lucide@0.469.0"></script>
-  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
-</body>
-</html>
+    <div class="code-panel">
+      <label class="sr-only" for="editor">Code editor</label>
+      <textarea id="editor" class="code-input" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Code editor"># Write your code here
+</textarea>
+    </div>
+    <div class="panel-body">
+      <div class="form-actions">
+        <button type="button" id="run-button" class="btn btn-secondary"><i data-lucide="play" aria-hidden="true"></i> Run code</button>
+        {% if problem %}
+        <button type="button" id="submit-button" class="btn btn-primary"><i data-lucide="send" aria-hidden="true"></i> Submit solution</button>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+</div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/pages/compiler.js') }}" defer></script>
+{% endblock %}

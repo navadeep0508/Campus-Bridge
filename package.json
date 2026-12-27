@@ -1,0 +1,13 @@
+{
+  "name": "campus-bridge",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Campus Bridge educational platform",
+  "scripts": {
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
+  }
+}

@@ -4,22 +4,38 @@
 {% block body %}
 <main class="auth-page">
   <section class="auth-brand">
-    <a class="sidebar-brand" href="{{ url_for('home') }}"><span class="brand-mark"><i data-lucide="graduation-cap"></i></span><span class="brand-text">Campus Bridge</span></a>
-    <div class="auth-message"><span class="page-kicker">Your campus, connected</span><h1>Make room for what you came here to learn.</h1><p>Courses, conversations, assignments, and coding practice—together in one place.</p></div>
+    <a class="sidebar-brand" href="{{ url_for('home') }}">
+      <span class="brand-mark" aria-hidden="true"><i data-lucide="graduation-cap"></i></span>
+      <span class="brand-text">Campus Bridge</span>
+    </a>
+    <div class="auth-message">
+      <span class="page-kicker">Your campus, connected</span>
+      <h1>Make room for what you came here to learn.</h1>
+      <p>Courses, conversations, assignments, and coding practice, together in one place.</p>
+    </div>
     <div class="text-sm text-muted">A learning space for your campus community.</div>
   </section>
   <section class="auth-panel">
     <div class="auth-card">
-      <span class="page-kicker">Welcome back</span><h1>Sign in to your account</h1><p class="lead">Use the campus account provided by your institution.</p>
-      {% if error %}<div class="alert alert-error" role="alert"><i data-lucide="circle-alert"></i><span>{{ error }}</span></div>{% endif %}
-      {% if demo_credentials_enabled %}<aside class="alert alert-info" style="display:block;margin-bottom:1rem" aria-label="Public demo credentials"><strong>Public demo accounts</strong><br><span class="text-sm">Password for every account: <code>CampusBridgeStudent2026!</code></span><ul class="text-sm" style="margin:.5rem 0 0;padding-left:1.25rem"><li>Admin: <code>admin@gmail.com</code></li><li>Faculty: <code>faculty@gmail.com</code></li><li>Student: <code>23102a040719@mbu.asia</code></li><li>Student: <code>raghs@gmail.com</code></li></ul><p class="text-sm" style="margin:.5rem 0 0"><strong>Demo only:</strong> the admin login is public and can change demo data. Do not enter private or real campus information.</p></aside>{% endif %}
+      <span class="page-kicker">Welcome back</span>
+      <h1>Sign in to your account</h1>
+      <p class="lead">Use the campus account provided by your institution.</p>
+      {% if notice %}<div class="alert alert-success" role="status"><i data-lucide="circle-check" aria-hidden="true"></i><span>{{ notice }}</span></div>{% endif %}
+      {% if error %}<div class="alert alert-error" role="alert"><i data-lucide="circle-alert" aria-hidden="true"></i><span>{{ error }}</span></div>{% endif %}
       <form method="post" action="{{ url_for('login') }}" class="stack" autocomplete="on">
-        <div class="form-group"><label class="form-label" for="email">Campus email</label><input class="form-control" type="email" id="email" name="email" autocomplete="username" required autofocus placeholder="name@campus.edu"></div>
-        <div class="form-group"><div class="flex items-center justify-between"><label class="form-label" for="password">Password</label><span class="text-sm text-muted">For password help, contact your campus administrator.</span></div><input class="form-control" type="password" id="password" name="password" autocomplete="current-password" required placeholder="Enter your password"></div>
-        <button type="submit" class="btn btn-primary btn-lg w-full">Sign in <i data-lucide="arrow-right"></i></button>
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <div class="form-group">
+          <label class="form-label" for="email">Campus email</label>
+          <input class="form-control" type="email" id="email" name="email" autocomplete="username" required autofocus placeholder="name@campus.edu">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="password">Password</label>
+          <input class="form-control" type="password" id="password" name="password" autocomplete="current-password" required placeholder="Enter your password">
+        </div>
+        <button type="submit" class="btn btn-primary btn-lg w-full">Sign in <i data-lucide="arrow-right" aria-hidden="true"></i></button>
       </form>
-      <p class="text-sm text-muted" style="margin-top:1.25rem">Need access? Contact your campus administrator.</p>
-      <a class="text-sm" href="{{ url_for('home') }}"><i data-lucide="arrow-left"></i> Back to Campus Bridge</a>
+      <p class="text-sm text-muted" style="margin-top:1.25rem">Need access or a password reset? Contact your campus administrator. Password recovery is handled by administrators.</p>
+      <a class="text-sm" href="{{ url_for('home') }}"><i data-lucide="arrow-left" aria-hidden="true"></i> Back to Campus Bridge</a>
     </div>
   </section>
 </main>

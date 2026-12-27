@@ -1,0 +1,57 @@
+{% extends "layouts/app.html" %}
+{% block title %}Profile — Campus Bridge{% endblock %}
+{% block topbar_title %}Profile{% endblock %}
+{% block topbar_subtitle %}<div class="topbar-subtitle">Your account details</div>{% endblock %}
+{% block content %}
+{% if profile %}
+<section class="page-header">
+  <div>
+    <span class="page-kicker">Account</span>
+    <h1 class="page-title">{{ profile.name or 'Your profile' }}</h1>
+    <p class="page-desc">Details stored for your campus account. Contact your administrator to change your cohort or department.</p>
+  </div>
+</section>
+
+<section class="profile-hero">
+  <span class="avatar avatar-lg avatar-initials" aria-hidden="true"><i data-lucide="user-round"></i></span>
+  <div>
+    <h2 class="section-title">{{ profile.name or 'Campus member' }}</h2>
+    <p class="text-muted">{{ profile.email }}</p>
+    <div class="profile-meta">
+      <span class="badge badge-primary">{{ profile.role|capitalize }}</span>
+      {% if profile.roll_number %}<span>ID: {{ profile.roll_number }}</span>{% endif %}
+      {% if profile.branch %}<span>Department: {{ profile.branch }}</span>{% endif %}
+    </div>
+  </div>
+</section>
+
+<div class="detail-grid">
+  <div class="detail-cell"><label>Email</label><strong>{{ profile.email }}</strong></div>
+  <div class="detail-cell"><label>Role</label><strong>{{ profile.role|capitalize }}</strong></div>
+  <div class="detail-cell"><label>Roll number</label><strong>{{ profile.roll_number or 'Not set' }}</strong></div>
+  <div class="detail-cell"><label>Department</label><strong>{{ profile.branch or 'Not set' }}</strong></div>
+  {% if profile.role == 'student' %}
+  <div class="detail-cell"><label>Semester</label><strong>{{ profile.semester or 'Not set' }}</strong></div>
+  <div class="detail-cell"><label>Section</label><strong>{{ profile.section or 'Not set' }}</strong></div>
+  <div class="detail-cell"><label>Coding points</label><strong>{{ profile.points or 0 }}</strong></div>
+  {% elif profile.role == 'faculty' %}
+  <div class="detail-cell"><label>Subject</label><strong>{{ profile.subject or 'Not set' }}</strong></div>
+  {% endif %}
+</div>
+
+<section class="section mt-4">
+  <div class="section-header">
+    <div><h2 class="section-title">Security</h2><p class="section-desc">Keep your account protected.</p></div>
+  </div>
+  <div class="panel">
+    <div class="panel-body flex items-center justify-between gap-4 flex-wrap">
+      <div>
+        <div class="item-title">Password</div>
+        <p class="text-sm text-muted">Passwords use 12 to 72 bytes. Changing your password signs you out of this device.</p>
+      </div>
+      <a class="btn btn-secondary" href="{{ url_for('change_password') }}"><i data-lucide="key-round" aria-hidden="true"></i> Change password</a>
+    </div>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

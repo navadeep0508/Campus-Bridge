@@ -710,6 +710,7 @@ def init_db() -> None:
                 name TEXT,
                 roll_number TEXT,
                 link TEXT,
+                comments TEXT,
                 created_at TEXT,
                 FOREIGN KEY (assessment_id) REFERENCES assessments(id) ON DELETE CASCADE
             );
@@ -809,7 +810,79 @@ def init_db() -> None:
 
         _seed_course_catalog(conn)
         conn.commit()
+        _run_migrations(conn)
         _seed_if_empty(conn)
+    finally:
+        conn.close()
+
+
+# Versioned, additive migrations for local SQLite databases. Each entry runs
+# once and is recorded in schema_migrations. Never drop or rewrite user data.
+SQLITE_MIGRATIONS = [
+    (
+        1,
+        "query_indexes",
+        [
+            "CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)",
+            "CREATE INDEX IF NOT EXISTS idx_users_role ON users(role)",
+            "CREATE INDEX IF NOT EXISTS idx_users_section ON users(role, section)",
+            "CREATE INDEX IF NOT EXISTS idx_faculty_sections_faculty ON faculty_sections(faculty_id, section)",
+            "CREATE INDEX IF NOT EXISTS idx_attendance_student ON attendance(student_id, section)",
+            "CREATE INDEX IF NOT EXISTS idx_attendance_records_student ON attendance_records(student_id, section, attendance_date)",
+            "CREATE INDEX IF NOT EXISTS idx_assessments_cohort ON assessments(branch, year, deadline)",
+            "CREATE INDEX IF NOT EXISTS idx_assessments_faculty ON assessments(faculty_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_assessment_links_assessment ON assessment_links(assessment_id)",
+            "CREATE INDEX IF NOT EXISTS idx_submissions_assessment ON assignment_submissions(assessment_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_submissions_roll ON assignment_submissions(roll_number)",
+            "CREATE INDEX IF NOT EXISTS idx_coding_assessments_faculty ON coding_assessments(faculty_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_test_cases_assessment ON assessment_test_cases(assessment_id)",
+            "CREATE INDEX IF NOT EXISTS idx_chat_rooms_users ON chat_rooms(user1_id, user2_id)",
+            "CREATE INDEX IF NOT EXISTS idx_chat_messages_room ON chat_messages(room_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_code_room_msgs_room ON code_room_messages(room_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_code_room_participants ON code_room_participants(room_id, user_id)",
+            "CREATE INDEX IF NOT EXISTS idx_problem_solutions_user ON problem_solutions(user_id)",
+            "CREATE INDEX IF NOT EXISTS idx_assessment_solutions_user ON assessment_solutions(user_id)",
+        ],
+    ),
+    (
+        2,
+        "assignment_submission_comments",
+        ["ALTER TABLE assignment_submissions ADD COLUMN comments TEXT"],
+    ),
+]
+
+
+def _run_migrations(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)"
+    )
+    applied = {row["version"] for row in conn.execute("SELECT version FROM schema_migrations").fetchall()}
+    for version, name, statements in SQLITE_MIGRATIONS:
+        if version in applied:
+            continue
+        for statement in statements:
+            try:
+                conn.execute(statement)
+            except sqlite3.OperationalError as exc:
+                # Older local databases may already contain an added column.
+                if "duplicate column name" not in str(exc).lower():
+                    raise
+        conn.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+            (version, name, _utcnow()),
+        )
+        conn.commit()
+
+
+def record_migration_version() -> Optional[int]:
+    """Apply pending migrations and return the latest schema version (SQLite only)."""
+    if USING_SUPABASE:
+        return None
+    conn = _get_connection()
+    try:
+        _run_migrations(conn)
+        row = conn.execute("SELECT MAX(version) AS version FROM schema_migrations").fetchone()
+        return row["version"] if row else None
     finally:
         conn.close()
 

@@ -1,34 +1,18 @@
-import bcrypt
 import pytest
 from types import SimpleNamespace
 
 import app as application
 import db as database
+from support import CsrfTestClient, add_user, login_session
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "DB_PATH", tmp_path / "campus-test.sqlite3")
     database.init_db()
-    application.app.config.update(TESTING=True, SECRET_KEY="test-secret")
+    application.app.config.update(TESTING=True, SECRET_KEY="test-secret", SESSION_COOKIE_SECURE=False)
+    application.app.test_client_class = CsrfTestClient
     return application.app.test_client()
-
-
-def add_user(email, role, **fields):
-    password = bcrypt.hashpw(b"test-password-long", bcrypt.gensalt()).decode()
-    return application.supabase.table("users").insert({
-        "email": email,
-        "password": password,
-        "name": fields.pop("name", role.title()),
-        "role": role,
-        **fields,
-    }).execute().data[0]
-
-
-def login_session(client, user):
-    with client.session_transaction() as session:
-        session["user_id"] = user["id"]
-        session["role"] = "admin"  # Middleware must replace this with the stored role.
 
 
 def test_course_catalog_is_available_and_repeatable(client):
@@ -196,6 +180,7 @@ def test_admin_delete_only_removes_student_accounts(client):
 
 
 def test_modern_cohere_response_extracts_text(monkeypatch):
+    monkeypatch.setattr(application, "GROQ_API_KEY", "")
     class FakeCohere:
         def chat(self, **kwargs):
             assert kwargs["messages"][0]["role"] == "user"
@@ -255,4 +240,5 @@ def test_all_templates_compile_and_role_pages_render(client):
     for user, paths in page_groups:
         login_session(client, user)
         for path in paths:
-            assert client.get(path).status_code < 500, path
+            response = client.get(path)
+            assert response.status_code < 500, (path, response.status_code)

@@ -1,1052 +1,124 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Student Coding Assessments</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <style>
-        :root {
-            --sidebar-width: 250px;
-            --header-height: 60px;
-            --primary-gradient: linear-gradient(90deg, #ffffff 0%, #ffffff 70%, #4CAF50 100%);
-            --secondary-gradient: linear-gradient(90deg, #4CAF50 0%, #81C784 100%);
-            --dark-gradient: linear-gradient(90deg, #333333 0%, #555555 100%);
-            --text-primary: #333333;
-            --text-light: #ffffff;
-            --text-secondary: #555555;
-            --bg-light: rgba(255, 255, 255, 0.8);
-            --card-bg: rgba(255, 255, 255, 0.9);
-            --card-border: rgba(76, 175, 80, 0.4);
-            --accent-color: #4CAF50;
-        }
-
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-            font-family: 'Poppins', sans-serif;
-        }
-
-        body {
-            background: var(--primary-gradient);
-            color: var(--text-primary);
-            min-height: 100vh;
-        }
-
-        .dashboard-container {
-            display: flex;
-            min-height: 100vh;
-        }
-
-        /* Sidebar Styles */
-        .sidebar {
-            width: var(--sidebar-width);
-            background: var(--dark-gradient);
-            backdrop-filter: blur(10px);
-            color: var(--text-light);
-            position: fixed;
-            height: 100vh;
-            transition: all 0.3s ease;
-            z-index: 1000;
-            border-right: 1px solid var(--card-border);
-            display: flex;
-            flex-direction: column;
-        }
-
-        .sidebar.collapsed {
-            width: 60px;
-        }
-
-        .sidebar.collapsed .sidebar-header h2,
-        .sidebar.collapsed .nav-section h3,
-        .sidebar.collapsed .nav-item span {
-            display: none;
-        }
-
-        .sidebar.collapsed .nav-item {
-            padding: 0.8rem;
-            justify-content: center;
-        }
-
-        .sidebar.collapsed .nav-item i {
-            margin-right: 0;
-        }
-
-        .sidebar-toggle {
-            position: absolute;
-            right: -12px;
-            top: 20px;
-            background: var(--accent-color);
-            color: var(--primary-color);
-            border: none;
-            width: 24px;
-            height: 24px;
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            cursor: pointer;
-            z-index: 1001;
-            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
-        }
-
-        .sidebar-toggle:hover {
-            transform: scale(1.1);
-        }
-
-        .sidebar-toggle i {
-            transition: transform 0.3s ease;
-        }
-
-        .sidebar.collapsed .sidebar-toggle i {
-            transform: rotate(180deg);
-        }
-
-        .sidebar-header {
-            padding: 1.5rem;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-            flex-shrink: 0;
-        }
-
-        .sidebar-header h2 {
-            font-size: 1.5rem;
-            font-weight: 600;
-            color: var(--text-light);
-        }
-
-        .menu-toggle {
-            display: none;
-            position: fixed;
-            top: 1rem;
-            left: 1rem;
-            z-index: 1001;
-            background: var(--primary-color);
-            color: white;
-            border: none;
-            padding: 0.5rem;
-            border-radius: 5px;
-            cursor: pointer;
-        }
-
-        .sidebar-nav {
-            flex: 1;
-            overflow-y: auto;
-            padding-right: 0.5rem;
-            scrollbar-width: thin;
-            scrollbar-color: var(--accent-color) transparent;
-        }
-
-        .sidebar-nav::-webkit-scrollbar {
-            width: 4px;
-        }
-
-        .sidebar-nav::-webkit-scrollbar-track {
-            background: transparent;
-        }
-
-        .sidebar-nav::-webkit-scrollbar-thumb {
-            background: var(--accent-color);
-            border-radius: 2px;
-        }
-
-        .sidebar-nav::-webkit-scrollbar-thumb:hover {
-            background: rgba(0, 212, 255, 0.8);
-        }
-
-        .nav-section {
-            padding: 1.5rem;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-        }
-
-        .nav-section:last-child {
-            border-bottom: none;
-        }
-
-        .nav-section h3 {
-            color: var(--text-light);
-            font-size: 0.8rem;
-            text-transform: uppercase;
-            margin-bottom: 1rem;
-            opacity: 0.8;
-        }
-
-        .nav-item {
-            display: flex;
-            align-items: center;
-            padding: 0.8rem 1rem;
-            color: var(--text-light);
-            text-decoration: none;
-            border-radius: 5px;
-            margin-bottom: 0.5rem;
-            transition: all 0.3s;
-            background: transparent;
-        }
-
-        .nav-item:hover, .nav-item.active {
-            background: rgba(76, 175, 80, 0.2);
-            color: var(--text-light);
-        }
-
-        .nav-item i {
-            margin-right: 1rem;
-            width: 20px;
-            text-align: center;
-        }
-
-        /* Main Content Styles */
-        .main-content {
-            flex: 1;
-            margin-left: var(--sidebar-width);
-            transition: margin-left 0.3s ease;
-            padding: 2rem;
-        }
-
-        /* Problem Card Styles */
-        .problems-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-            gap: 1.5rem;
-            margin-top: 2rem;
-        }
-
-        .problem-card {
-            background: var(--card-bg);
-            border-radius: 10px;
-            padding: 1.5rem;
-            transition: transform 0.3s ease;
-            cursor: pointer;
-            border: 1px solid var(--card-border);
-            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-        }
-
-        .problem-card:hover {
-            transform: translateY(-5px);
-            border-color: var(--accent-color);
-            box-shadow: 0 5px 15px rgba(76, 175, 80, 0.2);
-        }
-
-        .problem-card h3 {
-            color: var(--text-primary);
-            margin-bottom: 1rem;
-            font-size: 1.2rem;
-        }
-
-        .problem-card p {
-            color: var(--text-secondary);
-            font-size: 0.9rem;
-            margin-bottom: 1rem;
-        }
-
-        .problem-meta {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-top: 1rem;
-            padding-top: 1rem;
-            border-top: 1px solid var(--card-border);
-        }
-
-        .problem-difficulty {
-            padding: 0.3rem 0.8rem;
-            border-radius: 15px;
-            font-size: 0.8rem;
-        }
-
-        .difficulty-easy {
-            background: rgba(76, 175, 80, 0.2);
-            color: var(--accent-color);
-        }
-
-        .difficulty-medium {
-            background: rgba(255, 152, 0, 0.2);
-            color: #FF9800;
-        }
-
-        .difficulty-hard {
-            background: rgba(244, 67, 54, 0.2);
-            color: #F44336;
-        }
-
-        .problem-points {
-            font-size: 0.9rem;
-            color: var(--accent-color);
-        }
-
-        /* Code Editor Modal */
-        .editor-modal {
-            display: none;
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            background: rgba(0, 0, 0, 0.9);
-            z-index: 1000;
-        }
-
-        .editor-content {
-            position: absolute;
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%);
-            width: 95%;
-            height: 95%;
-            background: var(--card-bg);
-            border-radius: 15px;
-            overflow: hidden;
-            display: flex;
-            flex-direction: column;
-            box-shadow: 0 0 20px rgba(0, 0, 0, 0.3);
-        }
-
-        .editor-header {
-            padding: 1.5rem;
-            background: var(--dark-gradient);
-            border-bottom: 1px solid var(--card-border);
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-        }
-
-        .editor-header h2 {
-            color: var(--text-light);
-            font-size: 1.5rem;
-            font-weight: 600;
-            margin: 0;
-        }
-
-        .editor-header button {
-            background: transparent;
-            border: none;
-            color: var(--text-light);
-            font-size: 1.5rem;
-            cursor: pointer;
-            transition: transform 0.3s ease;
-        }
-
-        .editor-header button:hover {
-            transform: rotate(90deg);
-            color: var(--accent-color);
-        }
-
-        .editor-body {
-            flex: 1;
-            display: flex;
-            overflow: hidden;
-            gap: 1rem;
-            padding: 1rem;
-        }
-
-        .problem-section {
-            width: 35%;
-            padding: 1.5rem;
-            overflow-y: auto;
-            background: var(--card-bg);
-            border-radius: 10px;
-            border: 1px solid var(--card-border);
-        }
-
-        .problem-section h3 {
-            color: var(--text-primary);
-            font-size: 1.2rem;
-            margin-bottom: 1rem;
-            padding-bottom: 0.5rem;
-            border-bottom: 2px solid var(--accent-color);
-        }
-
-        .problem-section p {
-            color: var(--text-secondary);
-            margin-bottom: 1rem;
-            line-height: 1.6;
-        }
-
-        .code-section {
-            width: 65%;
-            display: flex;
-            flex-direction: column;
-            gap: 1rem;
-            height: calc(100vh - 120px);
-        }
-
-        .code-editor-container {
-            flex: 1;
-            display: flex;
-            flex-direction: column;
-            min-height: 0;
-            background: #1e1e1e;
-            border-radius: 10px;
-            border: 1px solid var(--card-border);
-            overflow: hidden;
-        }
-
-        .code-editor {
-            flex: 1;
-            min-height: 0;
-            font-size: 14px;
-            line-height: 1.5;
-        }
-
-        .editor-toolbar {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 0.8rem 1rem;
-            background: #252526;
-            border-bottom: 1px solid #333;
-        }
-
-        .editor-status {
-            display: flex;
-            align-items: center;
-            gap: 1rem;
-            color: #888;
-            font-size: 0.9rem;
-        }
-
-        .editor-status-item {
-            display: flex;
-            align-items: center;
-            gap: 0.5rem;
-        }
-
-        .editor-status-item i {
-            font-size: 0.9rem;
-        }
-
-        .editor-actions {
-            display: flex;
-            gap: 0.5rem;
-        }
-
-        .editor-action-button {
-            background: transparent;
-            border: 1px solid #444;
-            color: #888;
-            padding: 0.3rem 0.8rem;
-            border-radius: 4px;
-            cursor: pointer;
-            transition: all 0.3s ease;
-            display: flex;
-            align-items: center;
-            gap: 0.5rem;
-        }
-
-        .editor-action-button:hover {
-            background: #333;
-            color: #fff;
-            border-color: #555;
-        }
-
-        .editor-action-button i {
-            font-size: 0.9rem;
-        }
-
-        /* Monaco Editor Customization */
-        .monaco-editor {
-            padding: 1rem;
-        }
-
-        .monaco-editor .margin {
-            background: #1e1e1e !important;
-        }
-
-        .monaco-editor .monaco-scrollable-element {
-            padding: 1rem;
-        }
-
-        /* Responsive Adjustments */
-        @media (max-width: 1200px) {
-            .editor-body {
-                flex-direction: column;
-            }
-
-            .problem-section,
-            .code-section {
-                width: 100%;
-            }
-
-            .code-section {
-                height: 60vh;
-            }
-        }
-
-        .code-controls {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 1rem;
-            background: var(--card-bg);
-            border-radius: 10px;
-            border: 1px solid var(--card-border);
-        }
-
-        .language-selector {
-            padding: 0.5rem 1rem;
-            border-radius: 5px;
-            border: 1px solid var(--card-border);
-            background: var(--bg-light);
-            color: var(--text-primary);
-            font-size: 0.9rem;
-            cursor: pointer;
-            transition: all 0.3s ease;
-        }
-
-        .language-selector:hover {
-            border-color: var(--accent-color);
-        }
-
-        .action-buttons {
-            display: flex;
-            gap: 1rem;
-            padding: 1rem;
-            background: var(--card-bg);
-            border-radius: 10px;
-            border: 1px solid var(--card-border);
-        }
-
-        .action-button {
-            padding: 0.8rem 1.5rem;
-            border-radius: 5px;
-            border: none;
-            font-weight: 500;
-            cursor: pointer;
-            transition: all 0.3s ease;
-            display: flex;
-            align-items: center;
-            gap: 0.5rem;
-        }
-
-        .run-button {
-            background: var(--accent-color);
-            color: var(--text-light);
-        }
-
-        .submit-button {
-            background: #2196F3;
-            color: var(--text-light);
-        }
-
-        .action-button:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
-        }
-
-        .action-button i {
-            font-size: 1.1rem;
-        }
-
-        .input-output-section {
-            display: flex;
-            flex-direction: column;
-            gap: 1rem;
-        }
-
-        .custom-input {
-            padding: 1rem;
-            background: var(--bg-light);
-            border-radius: 10px;
-            border: 1px solid var(--card-border);
-        }
-
-        .custom-input label {
-            display: block;
-            color: var(--text-primary);
-            margin-bottom: 0.5rem;
-            font-weight: 500;
-        }
-
-        .custom-input textarea {
-            width: 100%;
-            min-height: 100px;
-            padding: 0.8rem;
-            border-radius: 5px;
-            border: 1px solid var(--card-border);
-            background: var(--card-bg);
-            color: var(--text-primary);
-            resize: vertical;
-            font-family: monospace;
-        }
-
-        .output-container {
-            flex: 1;
-            padding: 1rem;
-            background: var(--bg-light);
-            border-radius: 10px;
-            border: 1px solid var(--card-border);
-            overflow-y: auto;
-            max-height: 200px;
-        }
-
-        .output-container h3 {
-            color: var(--text-primary);
-            margin-bottom: 0.5rem;
-            font-size: 1rem;
-        }
-
-        .test-case {
-            padding: 1rem;
-            margin-bottom: 1rem;
-            border-radius: 5px;
-            background: var(--card-bg);
-        }
-
-        .test-case.passed {
-            border-left: 4px solid var(--accent-color);
-        }
-
-        .test-case.failed {
-            border-left: 4px solid #F44336;
-        }
-
-        .test-case h4 {
-            color: var(--text-primary);
-            margin-bottom: 0.5rem;
-        }
-
-        .test-case p {
-            color: var(--text-secondary);
-            margin-bottom: 0.3rem;
-            font-size: 0.9rem;
-        }
-
-        .test-result {
-            font-weight: 500;
-            margin-top: 0.5rem;
-        }
-
-        .test-result.passed {
-            color: var(--accent-color);
-        }
-
-        .test-result.failed {
-            color: #F44336;
-        }
-    </style>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-
-</head>
-<body>
-    <button class="menu-toggle" id="menuToggle" type="button" aria-label="Open navigation" aria-controls="sidebar">
-        <i class="fas fa-bars"></i>
-    </button>
-
-    <div class="dashboard-container">
-        <!-- Sidebar -->
-        <aside class="sidebar" id="sidebar">
-            <button class="sidebar-toggle" id="sidebarToggle" type="button" aria-label="Collapse sidebar" aria-controls="sidebar" aria-expanded="true">
-                <i class="fas fa-chevron-left"></i>
-            </button>
-            <div class="sidebar-header">
-                <h2>Campus Bridge</h2>
+{% extends "layouts/app.html" %}
+{% block title %}Coding assessments — Campus Bridge{% endblock %}
+{% block topbar_title %}Coding assessments{% endblock %}
+{% block topbar_subtitle %}<div class="topbar-subtitle">Graded programming tasks from your faculty</div>{% endblock %}
+{% block content_class %}is-wide{% endblock %}
+{% block content %}
+<div id="assessmentApp">
+<section class="page-header" id="assessmentHeader">
+  <div>
+    <span class="page-kicker">Coding</span>
+    <h1 class="page-title">Coding assessments</h1>
+    <p class="page-desc">Open an assessment to write code, run it with your own input, and submit it against the faculty test cases.</p>
+  </div>
+</section>
+
+<div class="stat-row stat-row-3" id="assessmentStats">
+  <article class="stat"><span class="stat-label">Assessments</span><strong class="stat-value">{{ stats.total|default(0) }}</strong></article>
+  <article class="stat"><span class="stat-label">Solved by you</span><strong class="stat-value">{{ stats.completed|default(0) }}</strong></article>
+  <article class="stat"><span class="stat-label">Points earned here</span><strong class="stat-value">{{ stats.points|default(0) }}</strong></article>
+</div>
+
+<section class="section" id="assessmentList">
+  {% if assessments %}
+  <div class="item-list" style="display:grid;gap:.85rem">
+    {% for assessment in assessments %}
+    <article class="panel">
+      <div class="panel-body">
+        <div class="flex items-start justify-between gap-3 flex-wrap">
+          <div class="item-main">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h2 style="font-size:1.15rem">{{ assessment.title }}</h2>
+              <span class="badge {% if assessment.solved %}badge-success{% else %}badge-neutral{% endif %}">{{ 'Solved' if assessment.solved else 'Not solved' }}</span>
+              <span class="badge badge-neutral">{{ assessment.difficulty|capitalize }}</span>
             </div>
-
-            <nav class="sidebar-nav">
-                <div class="nav-section">
-                    <h3>Main</h3>
-                    <a href="{{ url_for('home_page') }}" class="nav-item">
-                        <i class="fas fa-home"></i>
-                        <span>Dashboard</span>
-                    </a>
-                    <a href="{{ url_for('mycourse') }}" class="nav-item">
-                        <i class="fas fa-book"></i>
-                        <span>My Courses</span>
-                    </a>
-                </div>
-
-                <div class="nav-section">
-                    <h3>Institution</h3>
-                    <a href="{{ url_for('institution') }}" class="nav-item">
-                        <i class="fas fa-university"></i>
-                        <span>My Institution</span>
-                    </a>
-                    <a href="{{ url_for('chat_page') }}" class="nav-item">
-                        <i class="fas fa-clock"></i>
-                        <span>Faculty interaction</span>
-                    </a>
-                </div>
-
-                <div class="nav-section">
-                    <h3>Academic</h3>
-                    <a href="{{ url_for('attendance') }}" class="nav-item">
-                        <i class="fas fa-user-check"></i>
-                        <span>Attendance</span>
-                    </a>
-                    <a href="{{ url_for('student_assignments') }}" class="nav-item">
-                        <i class="fas fa-tasks"></i>
-                        <span>Assignments</span>
-                    </a>
-                    <a href="{{ url_for('timetable') }}" class="nav-item">
-                        <i class="fas fa-clock"></i>
-                        <span>Timetable</span>
-                    </a>
-                </div>
-
-                <div class="nav-section">
-                    <h3>Coding</h3>
-                    <a href="{{ url_for('coding_tracks') }}" class="nav-item">
-                        <i class="fas fa-code-branch"></i>
-                        <span>Coding Tracks</span>
-                    </a>
-                    <a href="{{ url_for('myverse') }}" class="nav-item">
-                        <i class="fas fa-laptop-code"></i>
-                        <span>My Verse</span>
-                    </a>
-                    <a href="{{ url_for('compiler') }}" class="nav-item">
-                        <i class="fas fa-terminal"></i>
-                        <span>Online Compiler</span>
-                    </a>
-                    <a href="{{ url_for('student_coding_assesment') }}" class="nav-item active">
-                        <i class="fas fa-file-code"></i>
-                        <span>Coding Assignment</span>
-                    </a>
-                </div>
-
-                <div class="nav-section">
-                    <h3><i class="fas fa-robot"></i> AI Assistant</h3>
-                    <a href="{{ url_for('ai_code_assistant') }}" class="nav-item">
-                        <i class="fas fa-code"></i>
-                        <span>AI Code Assistant</span>
-                    </a>
-                    <a href="{{ url_for('code_review') }}" class="nav-item">
-                        <i class="fas fa-check-double"></i>
-                        <span>Smart Code Review Bot</span>
-                    </a>
-                    <a href="{{ url_for('job_match_recomender1') }}" class="nav-item">
-                        <i class="fas fa-briefcase"></i>
-                        <span>Job Match Recommender</span>
-                    </a>
-                </div>
-
-                <div class="nav-section">
-                    <h3><i class="fas fa-users"></i> Community</h3>
-                    <a href="{{ url_for('code_room') }}" class="nav-item">
-                        <i class="fas fa-code"></i>
-                        <span>Live Group Code Room</span>
-                    </a>
-                </div>
-            </nav>
-        </aside>
-
-        <!-- Main Content -->
-        <main class="main-content">
-            <div class="content-header">
-                <h1>Coding Assessments</h1>
-                <p>Select an assessment to solve and test your skills</p>
+            <div class="meta-row">
+              <span>{{ assessment.points or 0 }} points</span>
+              {% if assessment.faculty and assessment.faculty.name %}<span>By {{ assessment.faculty.name }}</span>{% endif %}
+              {% if assessment.time_limit %}<span>Time limit {{ assessment.time_limit }}s</span>{% endif %}
             </div>
-
-            <div class="problems-grid">
-                {% for assessment in assessments %}
-                <div class="problem-card" onclick="openEditor({{ assessment.id }})">
-                    <h3>{{ assessment.title }}</h3>
-                    <p>{{ assessment.description }}</p>
-                    <div class="problem-meta">
-                        <span class="problem-difficulty difficulty-{{ assessment.difficulty }}">{{ assessment.difficulty|title }}</span>
-                        <span class="problem-points">{{ assessment.points }} points</span>
-                    </div>
-                </div>
-                {% endfor %}
-            </div>
-        </main>
-    </div>
-
-    <!-- Code Editor Modal -->
-    <div id="editorModal" class="editor-modal">
-        <div class="editor-content">
-            <div class="editor-header">
-                <h2 id="problemTitle"></h2>
-                <button aria-label="Close code editor" onclick="closeEditor()" type="button>
-                    <i class="fas fa-times"></i>
-                </button>
-            </div>
-
-            <div class="editor-body">
-                <div class="problem-section">
-                    <div id="problemDescription"></div>
-                    <div class="mt-4">
-                        <h3>Input Format</h3>
-                        <p id="inputFormat"></p>
-                    </div>
-                    <div class="mt-4">
-                        <h3>Output Format</h3>
-                        <p id="outputFormat"></p>
-                    </div>
-                    <div class="mt-4">
-                        <h3>Constraints</h3>
-                        <p id="constraints"></p>
-                    </div>
-                </div>
-
-                <div class="code-section">
-                    <div class="code-controls">
-                        <label class="sr-only" for="language">Programming language</label>
-                        <select id="language" class="language-selector">
-                            <option value="71">Python</option>
-                            <option value="63">JavaScript</option>
-                            <option value="62">Java</option>
-                            <option value="50">C</option>
-                            <option value="54">C++</option>
-                        </select>
-                    </div>
-
-                    <div class="code-editor-container">
-                        <div class="editor-toolbar">
-                            <div class="editor-status">
-                                <div class="editor-status-item">
-                                    <i class="fas fa-code"></i>
-                                    <span id="currentLanguage">Python</span>
-                                </div>
-                                <div class="editor-status-item">
-                                    <i class="fas fa-file"></i>
-                                    <span>main.py</span>
-                                </div>
-                            </div>
-                            <div class="editor-actions">
-                                <button class="editor-action-button" onclick="formatCode()" type="button">
-                                    <i class="fas fa-align-left"></i>
-                                    Format
-                                </button>
-                                <button class="editor-action-button" onclick="toggleFullscreen()" type="button">
-                                    <i class="fas fa-expand"></i>
-                                    Fullscreen
-                                </button>
-                            </div>
-                        </div>
-                    <div id="editor" class="code-editor"></div>
-                    </div>
-
-                    <div class="input-output-section">
-                        <div class="custom-input">
-                            <label for="customInput">Custom input</label>
-                            <textarea id="customInput" placeholder="Enter your test input here..."></textarea>
-                        </div>
-
-                        <div class="action-buttons">
-                            <button id="runButton" class="action-button run-button" type="button">
-                                <i class="fas fa-play"></i>
-                                Run Code
-                            </button>
-                            <button id="submitButton" class="action-button submit-button" type="button">
-                                <i class="fas fa-paper-plane"></i>
-                                Submit Solution
-                            </button>
-                        </div>
-
-                        <div class="output-container">
-                            <h3>Output</h3>
-                            <div id="output"></div>
-                        </div>
-                    </div>
-                </div>
-            </div>
+            <p class="item-text">{{ assessment.description }}</p>
+          </div>
+          <div class="item-actions">
+            <button type="button" class="btn btn-primary" data-open-assessment="{{ assessment.id }}"><i data-lucide="code-2" aria-hidden="true"></i> Open editor</button>
+          </div>
         </div>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <section class="panel">
+    <div class="empty-state">
+      <span class="empty-state-icon" aria-hidden="true"><i data-lucide="file-code"></i></span>
+      <h3>No coding assessments yet</h3>
+      <p>Your faculty has not published a coding assessment. Check again later.</p>
     </div>
+  </section>
+  {% endif %}
+</section>
 
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.21.2/min/vs/loader.js"></script>
-    <script>
-        let currentAssessment = null;
-        let editor = null;
-        const assessments = {{ assessments|tojson|safe }};
+<section id="assessmentWorkspace" hidden>
+  <div class="flex items-center justify-between gap-3 flex-wrap mb-4">
+    <div>
+      <span class="page-kicker">Assessment</span>
+      <h1 class="page-title" id="problemTitle">Assessment</h1>
+    </div>
+    <button type="button" class="btn btn-secondary" id="closeAssessment"><i data-lucide="arrow-left" aria-hidden="true"></i> Back to list</button>
+  </div>
+  <div class="workspace-layout">
+    <div class="stack">
+      <section class="panel">
+        <div class="panel-header"><div><h2 class="panel-title">Problem</h2><p class="panel-desc" id="problemMeta"></p></div></div>
+        <div class="panel-body">
+          <p id="problemDescription" class="item-text" style="margin-top:0"></p>
+          <h3 class="subhead">Input format</h3>
+          <p id="inputFormat" class="item-text" style="margin-top:0"></p>
+          <h3 class="subhead">Output format</h3>
+          <p id="outputFormat" class="item-text" style="margin-top:0"></p>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-header"><div><h2 class="panel-title">Output</h2><p class="panel-desc">Run output and test results</p></div></div>
+        <div class="panel-body">
+          <div id="output" class="output-box" aria-live="polite">Ready when you are.</div>
+          <div id="assessmentResults" class="mt-3"></div>
+        </div>
+      </section>
+    </div>
+    <section class="panel">
+      <div class="editor-toolbar">
+        <label class="form-label" for="language" style="margin:0">Language</label>
+        <select id="language" class="select" style="width:auto;min-width:140px">
+          <option value="python">Python</option>
+          <option value="javascript">JavaScript</option>
+          <option value="java">Java</option>
+          <option value="c">C</option>
+          <option value="cpp">C++</option>
+        </select>
+      </div>
+      <div class="code-panel">
+        <label class="sr-only" for="editor">Code editor</label>
+        <textarea id="editor" class="code-input" spellcheck="false" autocomplete="off" autocapitalize="off"># Write your code here
+</textarea>
+      </div>
+      <div class="panel-body">
+        <div class="form-field">
+          <label for="customInput">Custom input <span class="text-muted">(optional, for Run code)</span></label>
+          <textarea id="customInput" rows="3" maxlength="10000" placeholder="Input passed to your program"></textarea>
+        </div>
+        <div class="form-actions mt-3">
+          <button type="button" id="runButton" class="btn btn-secondary"><i data-lucide="play" aria-hidden="true"></i> Run code</button>
+          <button type="button" id="submitButton" class="btn btn-primary"><i data-lucide="send" aria-hidden="true"></i> Submit solution</button>
+        </div>
+      </div>
+    </section>
+  </div>
+</section>
 
-        // Monaco Editor Setup
-        require.config({ paths: { 'vs': 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.21.2/min/vs' }});
-        require(['vs/editor/editor.main'], function() {
-            editor = monaco.editor.create(document.getElementById('editor'), {
-                value: '# Write your code here\n',
-                language: 'python',
-                theme: 'vs-dark',
-                minimap: { enabled: true },
-                fontSize: 14,
-                lineNumbers: 'on',
-                roundedSelection: false,
-                scrollBeyondLastLine: false,
-                readOnly: false,
-                automaticLayout: true,
-                padding: { top: 16, bottom: 16 },
-                renderWhitespace: 'selection',
-                renderLineHighlight: 'all',
-                scrollbar: {
-                    vertical: 'visible',
-                    horizontal: 'visible',
-                    useShadows: false,
-                    verticalScrollbarSize: 10,
-                    horizontalScrollbarSize: 10
-                }
-            });
-
-            // Update language display when changed
-            document.getElementById('language').addEventListener('change', function(e) {
-                const languageMap = {
-                    '71': 'Python',
-                    '63': 'JavaScript',
-                    '62': 'Java',
-                    '50': 'C',
-                    '54': 'C++'
-                };
-                document.getElementById('currentLanguage').textContent = languageMap[e.target.value];
-            });
-        });
-
-        function openEditor(assessmentId) {
-            currentAssessment = assessmentId;
-            const assessment = assessments.find(a => a.id === assessmentId);
-
-            // Update problem details
-            document.getElementById('problemTitle').textContent = assessment.title;
-            document.getElementById('problemDescription').textContent = assessment.description || '';
-            document.getElementById('inputFormat').textContent = assessment.input_format;
-            document.getElementById('outputFormat').textContent = assessment.output_format;
-
-            // Show editor
-            document.getElementById('editorModal').style.display = 'block';
-        }
-
-        function closeEditor() {
-            document.getElementById('editorModal').style.display = 'none';
-            currentAssessment = null;
-        }
-
-        function formatCode() {
-            editor.getAction('editor.action.formatDocument').run();
-        }
-
-        function toggleFullscreen() {
-            const container = document.querySelector('.code-editor-container');
-            if (!document.fullscreenElement) {
-                container.requestFullscreen();
-            } else {
-                document.exitFullscreen();
-            }
-        }
-
-        // Run button click handler
-        document.getElementById('runButton').addEventListener('click', async function() {
-            const code = editor.getValue();
-            const language = document.getElementById('language').options[document.getElementById('language').selectedIndex].text.toLowerCase();
-            const input = document.getElementById('customInput').value;
-            const outputDiv = document.getElementById('output');
-
-            outputDiv.innerHTML = 'Processing...';
-
-            try {
-                const response = await fetch('/run', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({
-                        code: code,
-                        language: language,
-                        input: input
-                    })
-                });
-
-                const data = await response.json();
-                if (data.error) {
-                    outputDiv.innerHTML = `Error: ${escapeHTML(data.error)}`;
-                } else {
-                    outputDiv.innerHTML = `
-                        <div class="mb-2"><strong>Output:</strong> ${escapeHTML(data.stdout || 'No output')}</div>
-                        ${data.stderr ? `<div class="text-red-500"><strong>Error:</strong> ${escapeHTML(data.stderr)}</div>` : ''}
-                        ${data.time ? `<div class="text-sm text-gray-400">Time: ${escapeHTML(data.time)}s</div>` : ''}
-                        ${data.memory ? `<div class="text-sm text-gray-400">Memory: ${escapeHTML(data.memory)}KB</div>` : ''}
-                    `;
-                }
-            } catch (error) {
-                outputDiv.innerHTML = `Error: ${escapeHTML(error.message)}`;
-            }
-        });
-
-        // Submit button click handler
-        document.getElementById('submitButton').addEventListener('click', async function() {
-            const code = editor.getValue();
-            const language = document.getElementById('language').options[document.getElementById('language').selectedIndex].text.toLowerCase();
-            const outputDiv = document.getElementById('output');
-
-            outputDiv.innerHTML = 'Submitting...';
-
-            try {
-                const response = await fetch('/submit_assessment', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({
-                        assessment_id: currentAssessment,
-                        code: code,
-                        language: language
-                    })
-                });
-
-                const data = await response.json();
-                if (data.error) {
-                    outputDiv.innerHTML = `Error: ${escapeHTML(data.error)}`;
-                } else {
-                    let resultsHtml = '<div class="space-y-4">';
-                    data.results.forEach((result, index) => {
-                        resultsHtml += `
-                            <div class="p-4 rounded ${result.passed ? 'bg-green-900' : 'bg-red-900'}">
-                                <h4 class="font-bold mb-2">Test Case ${index + 1}</h4>
-                                <p><strong>Input:</strong> ${escapeHTML(result.input)}</p>
-                                <p><strong>Expected:</strong> ${escapeHTML(result.expected)}</p>
-                                <p><strong>Actual:</strong> ${escapeHTML(result.actual)}</p>
-                                <p class="${result.passed ? 'text-green-400' : 'text-red-400'}">
-                                    ${result.passed ? '✓ Passed' : '✗ Failed'}
-                                </p>
-                            </div>
-                        `;
-                    });
-                    resultsHtml += '</div>';
-
-                    if (data.all_passed) {
-                        resultsHtml += `<div class="mt-4 p-4 bg-green-900 rounded">
-                            <p class="text-green-400">All test cases passed! You earned ${data.points_earned} points!</p>
-                        </div>`;
-                    }
-
-                    outputDiv.innerHTML = resultsHtml;
-                }
-            } catch (error) {
-                outputDiv.innerHTML = `Error: ${escapeHTML(error.message)}`;
-            }
-        });
-
-        // Sidebar toggle functionality
-        const sidebar = document.getElementById('sidebar');
-        const sidebarToggle = document.getElementById('sidebarToggle');
-        const menuToggle = document.getElementById('menuToggle');
-
-        sidebarToggle.addEventListener('click', () => {
-            sidebar.classList.toggle('collapsed');
-            document.querySelector('.main-content').style.marginLeft = 
-                sidebar.classList.contains('collapsed') ? '60px' : 'var(--sidebar-width)';
-        });
-
-        menuToggle.addEventListener('click', () => {
-            sidebar.classList.toggle('mobile-visible');
-        });
-
-        // Responsive sidebar
-        function handleResize() {
-            if (window.innerWidth <= 768) {
-                sidebar.classList.add('collapsed');
-                document.querySelector('.main-content').style.marginLeft = '0';
-                menuToggle.style.display = 'block';
-            } else {
-                sidebar.classList.remove('collapsed');
-                document.querySelector('.main-content').style.marginLeft = 'var(--sidebar-width)';
-                menuToggle.style.display = 'none';
-            }
-        }
-
-        window.addEventListener('resize', handleResize);
-        handleResize();
-    </script>
-  <script src="https://unpkg.com/lucide@0.469.0"></script>
-  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
-</body>
-</html>
+<script type="application/json" id="assessmentData">{{ assessments|tojson }}</script>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/pages/student-assessment.js') }}" defer></script>
+{% endblock %}
